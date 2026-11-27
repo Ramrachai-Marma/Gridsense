@@ -1,0 +1,67 @@
+[project]
+name = "gridsense"
+version = "0.1.0"
+description = "German day-ahead electricity price forecasting and load-shifting recommendations"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "httpx==0.29.0",
+    "tenacity==9.2.1",
+    "pandas==3.1.1",
+    "pyarrow==26.0.1",
+    "sqlalchemy==2.1.9",
+    "alembic==1.20.1",
+    "psycopg[binary]==3.3.9",
+    "pandera==0.36.0",
+    "holidays==0.109",
+    "lightgbm==4.7.0",
+    "scikit-learn==1.9.1",
+    "shap==0.54.1",
+    "optuna==5.1.0",
+    "mlflow==3.18.0",
+    "prefect==3.9.5",
+    "fastapi==0.150.0",
+    "uvicorn==0.54.0",
+    "pydantic==2.14.4",
+    "pydantic-settings==2.16.3",
+    "pyyaml==6.0.4",
+    "streamlit==1.67.0",
+    "plotly==5.24.1",
+    "evidently==0.7.23",
+    "dvc==3.67.1",
+]
+
+[dependency-groups]
+dev = [
+    "ruff==0.17.6",
+    "mypy==2.4.1",
+    "pytest==9.2.0",
+    "pytest-cov==7.1.0",
+    "pre-commit==4.7.0",
+    "types-pyyaml==6.0.12.20261122",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/gridsense"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["notebooks"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"

@@ -1,0 +1,13 @@
+# Decision log
+
+Every deviation from, or clarification of, the Build Specification is recorded here (spec Section 24).
+
+| # | Date | Decision | Alternatives considered | Reason |
+|---|------|----------|-------------------------|--------|
+| 1 | 2026-11-28 | Forecast cutoff 10:00 Europe/Berlin | 08:00, 11:00 | Before auction gate closure; enough weather updates available |
+| 2 | 2026-11-28 | Up-sample hourly history to 15-min with flag | Train only on 15-min data | More history; flag lets the model learn the difference |
+| 3 | 2026-11-28 | MAE + pinball as main metrics | MAPE | Negative prices |
+| 4 | 2026-11-28 | `requires-python = ">=3.12"` (spec says 3.11+); project venv uses Python 3.12 via uv | Keep >=3.11 with older pins | Latest stable shap (0.54.1) requires Python >=3.12, and spec asks for latest stable versions. System Python 3.14 not used because not all ML wheels support it yet |
+| 5 | 2026-11-28 | Repo root is `gridsense/` inside the workspace; add `.gitkeep` to empty folders (`notebooks/`, `tests/data`, `tests/integration`, `tests/fixtures`) | No placeholder files | Git does not track empty folders; tree must match Section 7 |
+| 6 | 2026-11-28 | Makefile targets for later phases print "Not implemented yet - see Step X" | Omit targets | Phase 1 requires all targets to exist; they are filled in their steps |
+| 7 | 2026-11-28 | `docs/architecture.png` added later (Step 9.1) | Placeholder image | Figure 1 cannot be extracted from the PDF on this machine (no poppler) |
