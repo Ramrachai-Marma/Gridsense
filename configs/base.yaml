@@ -1,0 +1,35 @@
+market:
+  bzn: DE-LU
+  country: de
+  timezone: Europe/Berlin
+forecast:
+  cutoff_local_time: "10:00"
+  horizon_days: 1
+  quantiles: [0.1, 0.5, 0.9]
+ingestion:
+  energy_charts_base_url: https://api.energy-charts.info
+  max_calls_per_minute: 2
+  backfill_start: "2022-01-01"
+  reingest_days: 7
+weather:
+  locations:
+    hamburg: {lat: 53.55, lon: 9.99, weight: 1}
+    husum: {lat: 54.48, lon: 9.05, weight: 1}
+    berlin: {lat: 52.52, lon: 13.40, weight: 1}
+    cologne: {lat: 50.94, lon: 6.96, weight: 1}
+    munich: {lat: 48.14, lon: 11.58, weight: 1}
+    freiburg: {lat: 47.99, lon: 7.84, weight: 1}
+backtest:
+  min_train_days: 365
+  test_days: 180
+  retrain_every_days: 7
+promotion:
+  eval_window_days: 28
+  min_improvement: 0.02
+  coverage_tolerance: 0.05
+monitoring:
+  mae_alert_ratio: 1.3
+  consecutive_days: 3
+  drift_share_threshold: 0.5
+decision:
+  reference_load: {energy_kwh: 44, power_kw: 11, window_start: "18:00", window_end: "07:00"}

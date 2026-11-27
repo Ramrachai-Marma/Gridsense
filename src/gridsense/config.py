@@ -1,1 +1,191 @@
-"""Configuration loading: YAML files plus environment variables (pydantic-settings)."""
+"""Configuration loading: YAML files plus environment variables (pydantic-settings).
+
+Load order (later wins): ``configs/base.yaml`` -> ``configs/{GRIDSENSE_ENV}.yaml`` -> environment
+variables (and ``.env``). Nested keys can be overridden with a double underscore, for example
+``MARKET__BZN=DE-LU`` or ``FORECAST__CUTOFF_LOCAL_TIME=09:00``.
+"""
+
+from __future__ import annotations
+
+import os
+from datetime import date, time
+from pathlib import Path
+from typing import Any
+
+import yaml
+from pydantic import BaseModel
+from pydantic.fields import FieldInfo
+from pydantic_settings import (
+    BaseSettings,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+)
+
+DEFAULT_CONFIG_DIR = Path(__file__).resolve().parents[2] / "configs"
+
+
+class MarketConfig(BaseModel):
+    """Bidding zone and local time zone."""
+
+    bzn: str
+    country: str
+    timezone: str
+
+
+class ForecastConfig(BaseModel):
+    """Forecast cutoff, horizon and quantiles."""
+
+    cutoff_local_time: time
+    horizon_days: int
+    quantiles: list[float]
+
+
+class IngestionConfig(BaseModel):
+    """Source API settings."""
+
+    energy_charts_base_url: str
+    max_calls_per_minute: int
+    backfill_start: date
+    reingest_days: int
+
+
+class Location(BaseModel):
+    """A weather location and its weight in the national average."""
+
+    lat: float
+    lon: float
+    weight: float
+
+
+class WeatherConfig(BaseModel):
+    """Weather locations."""
+
+    locations: dict[str, Location]
+
+
+class BacktestConfig(BaseModel):
+    """Walk-forward backtest settings."""
+
+    min_train_days: int
+    test_days: int
+    retrain_every_days: int
+
+
+class PromotionConfig(BaseModel):
+    """Promotion gate thresholds."""
+
+    eval_window_days: int
+    min_improvement: float
+    coverage_tolerance: float
+
+
+class MonitoringConfig(BaseModel):
+    """Monitoring and retraining thresholds."""
+
+    mae_alert_ratio: float
+    consecutive_days: int
+    drift_share_threshold: float
+
+
+class ReferenceLoad(BaseModel):
+    """Reference load used in the business evaluation."""
+
+    energy_kwh: float
+    power_kw: float
+    window_start: time
+    window_end: time
+
+
+class DecisionConfig(BaseModel):
+    """Decision engine settings."""
+
+    reference_load: ReferenceLoad
+
+
+def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    """Return ``base`` updated recursively with ``override``."""
+    merged = dict(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = _deep_merge(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def _read_yaml(path: Path) -> dict[str, Any]:
+    """Read a YAML file; a missing or empty file gives an empty dict."""
+    if not path.exists():
+        return {}
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return data if isinstance(data, dict) else {}
+
+
+def load_yaml_config(config_dir: Path, env: str) -> dict[str, Any]:
+    """Merge ``base.yaml`` with ``{env}.yaml`` from ``config_dir``."""
+    base = _read_yaml(config_dir / "base.yaml")
+    return _deep_merge(base, _read_yaml(config_dir / f"{env}.yaml"))
+
+
+class _YamlSource(PydanticBaseSettingsSource):
+    """Settings source that reads the merged YAML configuration."""
+
+    def get_field_value(self, field: FieldInfo, field_name: str) -> tuple[Any, str, bool]:
+        """Not used: values are returned as a whole by ``__call__``."""
+        return None, field_name, False
+
+    def __call__(self) -> dict[str, Any]:
+        """Return the merged YAML config for the current environment."""
+        config_dir = Path(os.environ.get("GRIDSENSE_CONFIG_DIR", DEFAULT_CONFIG_DIR))
+        env = os.environ.get("GRIDSENSE_ENV", "dev")
+        return load_yaml_config(config_dir, env)
+
+
+class Settings(BaseSettings):
+    """All GridSense settings. Secrets come only from environment variables."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        env_nested_delimiter="__",
+        extra="ignore",
+    )
+
+    # Environment variables (Section 19)
+    gridsense_env: str = "dev"
+    database_url: str = ""
+    mlflow_tracking_uri: str = ""
+    azure_storage_connection_string: str = ""
+    alert_webhook_url: str = ""
+    gridsense_api_url: str = ""
+    gridsense_api_key: str = ""
+
+    # YAML configuration (Section 19)
+    market: MarketConfig
+    forecast: ForecastConfig
+    ingestion: IngestionConfig
+    weather: WeatherConfig
+    backtest: BacktestConfig
+    promotion: PromotionConfig
+    monitoring: MonitoringConfig
+    decision: DecisionConfig
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        """Priority: init args > env vars > .env > YAML files."""
+        return (init_settings, env_settings, dotenv_settings, _YamlSource(settings_cls))
+
+
+def get_settings() -> Settings:
+    """Build a fresh Settings object (useful in tests)."""
+    return Settings()  # type: ignore[call-arg]
+
+
+settings = get_settings()
