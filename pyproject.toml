@@ -29,6 +29,7 @@ dependencies = [
     "plotly==5.24.1",
     "evidently==0.7.23",
     "dvc==3.67.1",
+    "tzdata==2026.6",
 ]
 
 [dependency-groups]

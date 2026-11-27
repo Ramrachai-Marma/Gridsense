@@ -12,3 +12,4 @@ Every deviation from, or clarification of, the Build Specification is recorded h
 | 6 | 2026-11-28 | Makefile targets for later phases print "Not implemented yet - see Step X" | Omit targets | Phase 1 requires all targets to exist; they are filled in their steps |
 | 7 | 2026-11-28 | `docs/architecture.png` added later (Step 9.1) | Placeholder image | Figure 1 cannot be extracted from the PDF on this machine (no poppler) |
 | 8 | 2026-11-28 | Nested config keys overridden by env vars as `SECTION__KEY` (no prefix, so Section 19 names like `DATABASE_URL` work unchanged); optional `GRIDSENSE_CONFIG_DIR` | Prefix all vars with `GRIDSENSE_` | Keeps the spec's env var names exactly; config dir must be relocatable for Docker and tests |
+| 9 | 2026-11-28 | `timeutils.to_utc/to_local` reject naive datetimes; `tzdata` is a direct dependency | Treat naive as UTC or as local | Silent guessing is the classic source of DST/leakage bugs; slim containers lack an OS tz database |

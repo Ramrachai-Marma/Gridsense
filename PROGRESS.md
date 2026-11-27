@@ -9,3 +9,8 @@
 - Built: `config.py` (pydantic-settings; base.yaml -> {GRIDSENSE_ENV}.yaml -> .env -> env vars, nested override via `__`), `configs/base.yaml` exactly as Section 19, dev/prod override files, 5 unit tests. Check prints `DE-LU`.
 - Problems: Git warned about CRLF line endings on Windows; added `.gitattributes` (LF everywhere) so CI on Linux sees identical files.
 - Decided: nested env overrides use `SECTION__KEY` (e.g. `MARKET__BZN`); `GRIDSENSE_CONFIG_DIR` can point to another configs folder (needed in Docker/tests) (decision log #8).
+
+## Step 1.3 — Time utilities
+- Built: `timeutils.py` (to_utc, to_local, slots_for_local_day, forecast_cutoff, local_day_of) + 18 tests: 96/92/100-slot days (2026-12-01, 2026-03-29, 2026-10-25), DST boundaries, cutoff in winter/summer/DST.
+- Problems: Docker `python:slim` images have no system time zone database; `tzdata` was only a transitive Windows dependency.
+- Decided: `tzdata` pinned as a direct dependency; naive datetimes raise `ValueError` instead of being guessed as local or UTC (decision log #9).
