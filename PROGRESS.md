@@ -24,3 +24,8 @@
 - Built: Alembic (`alembic.ini`, `migrations/env.py` reading DATABASE_URL), migration `0001` creating all 9 Section 8 tables with `created_at`, `make migrate`, 17 integration tests on a throw-away database (tables, PKs, columns, TIMESTAMPTZ, defaults, downgrade/upgrade). Check: `\dt` lists all 9 tables.
 - Problems: Section 8 puts nullable `renewable_share.issue_time_utc` in the PRIMARY KEY, which PostgreSQL forbids (PK columns are NOT NULL).
 - Decided: `renewable_share` gets a surrogate `id` PK + `UNIQUE NULLS NOT DISTINCT (ts_utc, kind, issue_time_utc)`; migrations are hand-written DDL copied from Section 8; DB tests skip only when no PostgreSQL is reachable (decision log #12).
+
+## Step 1.6 — Continuous integration
+- Built: `.github/workflows/ci.yml` (uv + cache, ruff check, ruff format --check, mypy src/, pytest with coverage >= 80 %, PostgreSQL 16 service for DB tests); valid manual-only `deploy.yml` placeholder; one-page `docs/design.md`. All CI commands pass locally: 64 tests, coverage 98.65 %.
+- Problems: the green tick on GitHub cannot be verified yet: the repo is not pushed (needs the owner's GitHub login); the owner asked to get everything running locally first.
+- Decided: push to GitHub is deferred to after the local build; CI uses a Postgres service so migration tests run instead of being skipped.

@@ -1,1 +1,12 @@
-# Deployment workflow - implemented in Step 7.3
+# Deployment to Azure (spec Section 22). Implemented in Step 7.3.
+# Until then this workflow only runs manually and does nothing.
+name: deploy
+
+on:
+  workflow_dispatch:
+
+jobs:
+  placeholder:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Deployment is implemented in Step 7.3"

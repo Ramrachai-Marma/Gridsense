@@ -1,1 +1,61 @@
-# CI workflow - implemented in Step 1.6
+# CI (spec Section 22): lint, type check and tests on every push and pull request.
+# Tests use recorded fixtures only; the PostgreSQL service is for migration/database tests.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: gridsense
+          POSTGRES_PASSWORD: gridsense
+          POSTGRES_DB: gridsense
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U gridsense"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    env:
+      GRIDSENSE_ENV: dev
+      DATABASE_URL: postgresql+psycopg://gridsense:gridsense@localhost:5432/gridsense
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up uv (with cache)
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Install
+        run: uv sync --python 3.12 --locked
+
+      - name: Ruff lint
+        run: uv run ruff check .
+
+      - name: Ruff format
+        run: uv run ruff format --check .
+
+      - name: Mypy
+        run: uv run mypy src/
+
+      - name: Tests with coverage
+        run: uv run pytest -q --cov=src/gridsense --cov-report=term-missing --cov-fail-under=80
+
+      # Docker image build (no push) is added in Step 6.4.
