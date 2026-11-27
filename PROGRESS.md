@@ -19,3 +19,8 @@
 - Built: `db.py` (engine from DATABASE_URL, `session_scope`) + 3 tests; `docker-compose.yml` (PostgreSQL 16 + MLflow, Postgres backend, artifact volume); `scripts/local_services.py` running the same services natively; `make up/down/status` (local) and `make up-docker/down-docker`. Check: MLflow UI HTTP 200 at http://localhost:5000, DB `gridsense` reachable (PostgreSQL 16.16).
 - Problems: Docker Desktop cannot run yet (not installed, WSL2 needs a reboot); `pg_ctl start` hung when its output was captured on Windows; MLflow with 4 workers exited when detached on Windows.
 - Decided: local mode without Docker is the default for now (portable PostgreSQL in %LOCALAPPDATA%\gridsense, outside OneDrive); MLflow uses 1 worker locally; separate `mlflow` database so MLflow's Alembic table does not clash with ours (decision log #10–#11).
+
+## Step 1.5 — Database tables
+- Built: Alembic (`alembic.ini`, `migrations/env.py` reading DATABASE_URL), migration `0001` creating all 9 Section 8 tables with `created_at`, `make migrate`, 17 integration tests on a throw-away database (tables, PKs, columns, TIMESTAMPTZ, defaults, downgrade/upgrade). Check: `\dt` lists all 9 tables.
+- Problems: Section 8 puts nullable `renewable_share.issue_time_utc` in the PRIMARY KEY, which PostgreSQL forbids (PK columns are NOT NULL).
+- Decided: `renewable_share` gets a surrogate `id` PK + `UNIQUE NULLS NOT DISTINCT (ts_utc, kind, issue_time_utc)`; migrations are hand-written DDL copied from Section 8; DB tests skip only when no PostgreSQL is reachable (decision log #12).
