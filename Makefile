@@ -1,7 +1,7 @@
 # GridSense developer commands. Recipes are kept shell-neutral (work in sh and cmd).
 PYTHON_VERSION ?= 3.12
 
-.PHONY: setup lint test up down backfill train forecast serve dashboard
+.PHONY: setup lint test up down status up-docker down-docker backfill train forecast serve dashboard
 
 setup:
 	uv sync --python $(PYTHON_VERSION)
@@ -15,11 +15,22 @@ lint:
 test:
 	uv run pytest --cov=src/gridsense --cov-report=term-missing
 
+# Local services without Docker (PostgreSQL 16 + MLflow). See scripts/local_services.py.
 up:
-	@echo Not implemented yet - see Step 1.4
+	uv run python scripts/local_services.py up
 
 down:
-	@echo Not implemented yet - see Step 1.4
+	uv run python scripts/local_services.py down
+
+status:
+	uv run python scripts/local_services.py status
+
+# Same services in Docker (needs Docker Desktop).
+up-docker:
+	docker compose up -d --wait
+
+down-docker:
+	docker compose down
 
 backfill:
 	@echo Not implemented yet - see Step 2.7
