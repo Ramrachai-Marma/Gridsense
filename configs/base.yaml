@@ -11,6 +11,15 @@ ingestion:
   max_calls_per_minute: 2
   backfill_start: "2022-01-01"
   reingest_days: 7
+  forecast_production_types: [solar, wind_onshore, wind_offshore, load]
+  # Assumed publication time (local, D-1) of provider day-ahead forecasts when back-filling
+  # history whose real issue time is unknown. EU 543/2013: wind/solar by 18:00, load 2 h
+  # before day-ahead gate closure. Live snapshots use the real fetch time instead.
+  backfill_forecast_issue_local:
+    solar: "18:00"
+    wind_onshore: "18:00"
+    wind_offshore: "18:00"
+    load: "10:00"
 validation:
   price_review_min: -500
   price_review_max: 4000

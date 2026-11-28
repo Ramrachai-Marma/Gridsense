@@ -72,6 +72,16 @@ def test_timestamps_are_timestamptz(migrated_engine: Engine) -> None:
     assert {r.data_type for r in rows} == {"timestamp with time zone"}
 
 
+def test_session_timezone_is_utc(temp_db_url: str) -> None:
+    """Engines from db.make_engine return timestamps in UTC."""
+    from gridsense.db import make_engine
+
+    engine = make_engine(temp_db_url)
+    with engine.connect() as c:
+        assert c.execute(text("SHOW timezone")).scalar_one() == "UTC"
+    engine.dispose()
+
+
 def test_price_defaults(migrated_engine: Engine) -> None:
     """bzn defaults to DE-LU and is_upsampled to false."""
     with migrated_engine.begin() as c:

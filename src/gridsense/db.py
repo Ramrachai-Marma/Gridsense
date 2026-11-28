@@ -19,7 +19,10 @@ def make_engine(url: str) -> Engine:
     """Create a SQLAlchemy engine for ``url`` (pool pre-ping avoids stale connections)."""
     if not url:
         raise RuntimeError("DATABASE_URL is not set; copy .env.example to .env")
-    return create_engine(url, pool_pre_ping=True, future=True)
+    connect_args: dict[str, Any] = {}
+    if url.startswith("postgresql"):
+        connect_args["options"] = "-c timezone=UTC"  # timestamps come back in UTC
+    return create_engine(url, pool_pre_ping=True, future=True, connect_args=connect_args)
 
 
 @lru_cache(maxsize=1)

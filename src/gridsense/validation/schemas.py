@@ -73,3 +73,72 @@ def validate_prices(df: pd.DataFrame) -> pd.DataFrame:
     if flagged:
         log.warning("%d price(s) outside the review range - kept, please review", flagged)
     return validated
+
+
+def _utc_ts(nullable: bool = False) -> pa.Column:
+    """Column of tz-aware UTC timestamps."""
+    return pa.Column(pd.DatetimeTZDtype(unit=TS_UNIT, tz="UTC"), nullable=nullable)
+
+
+def generation_actual_schema() -> pa.DataFrameSchema:
+    """Schema of rows for ``generation_actual``."""
+    return pa.DataFrameSchema(
+        {
+            "ts_utc": _utc_ts(),
+            "production_type": pa.Column(str),
+            "mw": pa.Column(float, nullable=True),
+            "source": pa.Column(str),
+        },
+        unique=["ts_utc", "production_type"],
+        strict=True,
+        name="generation_actual",
+    )
+
+
+def generation_forecast_schema() -> pa.DataFrameSchema:
+    """Schema of rows for ``generation_forecast``; every row needs an issue time."""
+    return pa.DataFrameSchema(
+        {
+            "issue_time_utc": _utc_ts(),
+            "ts_utc": _utc_ts(),
+            "production_type": pa.Column(str),
+            "mw": pa.Column(float, nullable=False),
+            "source": pa.Column(str),
+        },
+        unique=["issue_time_utc", "ts_utc", "production_type"],
+        strict=True,
+        name="generation_forecast",
+    )
+
+
+def _issue_time_matches_kind(df: pd.DataFrame) -> pd.Series:
+    """issue_time_utc is NULL exactly for actual rows."""
+    ok: pd.Series = df["issue_time_utc"].isna() == (df["kind"] == "actual")
+    return ok
+
+
+def renewable_share_schema() -> pa.DataFrameSchema:
+    """Schema of rows for ``renewable_share``."""
+    return pa.DataFrameSchema(
+        {
+            "ts_utc": _utc_ts(),
+            "kind": pa.Column(str, pa.Check.isin(["actual", "provider_forecast"])),
+            "issue_time_utc": _utc_ts(nullable=True),
+            "share_pct": pa.Column(
+                float,
+                nullable=True,
+                checks=pa.Check(
+                    lambda s: s.isna() | s.between(0, 100),
+                    error="share_outside_0_100",
+                    raise_warning=True,
+                ),
+            ),
+        },
+        checks=pa.Check(
+            _issue_time_matches_kind,
+            error="issue_time_utc must be NULL exactly for kind='actual'",
+        ),
+        unique=["ts_utc", "kind", "issue_time_utc"],
+        strict=True,
+        name="renewable_share",
+    )

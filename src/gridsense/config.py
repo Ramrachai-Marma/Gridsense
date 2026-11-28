@@ -47,6 +47,8 @@ class IngestionConfig(BaseModel):
     max_calls_per_minute: int
     backfill_start: date
     reingest_days: int
+    forecast_production_types: list[str]
+    backfill_forecast_issue_local: dict[str, time]
 
 
 class ValidationConfig(BaseModel):

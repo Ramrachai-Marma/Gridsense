@@ -10,7 +10,7 @@ Timestamps mark the START of the period. ``null`` means "not available yet" and 
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import pandas as pd
@@ -19,7 +19,13 @@ from sqlalchemy import Engine
 from gridsense.config import settings
 from gridsense.db import upsert
 from gridsense.ingestion.base import ApiClient
-from gridsense.validation.schemas import TS_UNIT, validate_prices
+from gridsense.validation.schemas import (
+    TS_UNIT,
+    generation_actual_schema,
+    generation_forecast_schema,
+    renewable_share_schema,
+    validate_prices,
+)
 
 SOURCE = "energy_charts"
 PRICE_SERIES = "day_ahead_price"
@@ -118,6 +124,45 @@ class EnergyChartsClient:
         resp = self.api.get("/v2/price", params, refresh=refresh)
         return parse_price(resp.data)
 
+    def fetch_public_power(
+        self, start: date, end: date, refresh: bool = False
+    ) -> tuple[pd.DataFrame, pd.DataFrame]:
+        """Actual generation per type and actual renewable share for local dates."""
+        params = {"country": settings.market.country, "start": _param(start), "end": _param(end)}
+        resp = self.api.get("/v2/public_power", params, refresh=refresh)
+        return parse_public_power(resp.data)
+
+    def fetch_power_forecast(
+        self,
+        production_type: str,
+        forecast_type: str,
+        start: date,
+        end: date,
+        live: bool = False,
+        refresh: bool = False,
+    ) -> pd.DataFrame:
+        """Provider forecast for one production type.
+
+        ``live=True`` stamps the real fetch time as issue time; otherwise the conservative
+        back-fill publication deadline is used.
+        """
+        params = {
+            "country": settings.market.country,
+            "production_type": production_type,
+            "forecast_type": forecast_type,
+            "start": _param(start),
+            "end": _param(end),
+        }
+        resp = self.api.get("/v2/public_power_forecast", params, refresh=refresh)
+        return parse_power_forecast(resp.data, resp.fetched_at if live else None)
+
+    def fetch_ren_share_forecast(self) -> pd.DataFrame:
+        """Live renewable-share forecast (today until the end of the available forecast)."""
+        # Same parameters every day, so always refresh; the raw cache keeps every snapshot.
+        params = {"country": settings.market.country}
+        resp = self.api.get("/ren_share_forecast", params, refresh=True)
+        return parse_ren_share_forecast_v1(resp.data, resp.fetched_at)
+
 
 # ------------------------------------------------------------------ prices -> database
 def upsample_hourly(df: pd.DataFrame) -> pd.DataFrame:
@@ -157,3 +202,156 @@ def load_prices(
 ) -> int:
     """Fetch prices for local dates ``start``..``end`` and store them."""
     return store_prices(engine, client.fetch_price(start, end, refresh=refresh))
+
+
+# --------------------------------------------------------- generation / forecasts / shares
+PERCENT_SERIES = {"renewable_share_of_load", "renewable_share_of_generation"}
+REN_SHARE_ACTUAL = "renewable_share_of_load"
+
+
+def parse_public_power(body: Any) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Parse ``/v2/public_power`` into (generation_actual rows, renewable_share actual rows).
+
+    Every MW series becomes one ``production_type`` (wind_onshore, solar, load, ...). The
+    renewable share of load is stored in ``renewable_share`` with ``kind='actual'``.
+    """
+    body = check_envelope(body, "public_power")
+    frame = parse_v2_records(body)
+    mw_cols = [c for c in frame.columns if c != "ts_utc" and c not in PERCENT_SERIES]
+    gen = frame.melt(
+        id_vars="ts_utc", value_vars=mw_cols, var_name="production_type", value_name="mw"
+    )
+    gen = gen.assign(source=SOURCE).sort_values(["ts_utc", "production_type"])
+    if REN_SHARE_ACTUAL in frame:
+        share_pct = frame[REN_SHARE_ACTUAL]
+    else:
+        share_pct = pd.Series(float("nan"), index=frame.index)
+    share = pd.DataFrame(
+        {
+            "ts_utc": frame["ts_utc"],
+            "kind": "actual",
+            "issue_time_utc": pd.Series(pd.NaT, index=frame.index, dtype=frame["ts_utc"].dtype),
+            "share_pct": share_pct,
+        }
+    )
+    return gen.reset_index(drop=True), share.reset_index(drop=True)
+
+
+def backfill_issue_time(ts_utc: pd.Series, production_type: str) -> pd.Series:
+    """Assumed publication time of back-filled day-ahead forecasts, in UTC.
+
+    D-1 (local day of the target slot minus one) at the configured local time from
+    ``ingestion.backfill_forecast_issue_local``.
+    """
+    issue_local = settings.ingestion.backfill_forecast_issue_local[production_type]
+    tz = settings.market.timezone
+    local_day = ts_utc.dt.tz_convert(tz).dt.tz_localize(None).dt.normalize()
+    issue = local_day - pd.Timedelta(days=1)
+    issue = issue + pd.Timedelta(hours=issue_local.hour, minutes=issue_local.minute)
+    out: pd.Series = issue.dt.tz_localize(tz).dt.tz_convert("UTC").dt.as_unit(TS_UNIT)
+    return out
+
+
+def parse_power_forecast(body: Any, issue_time_utc: datetime | None = None) -> pd.DataFrame:
+    """Parse ``/v2/public_power_forecast`` into ``generation_forecast`` rows.
+
+    ``issue_time_utc`` is the real fetch time for live snapshots. When it is None (history),
+    the conservative publication deadline from :func:`backfill_issue_time` is used.
+    Null values are dropped: a forecast that does not exist yet is not stored.
+    """
+    body = check_envelope(body, "public_power_forecast")
+    attrs = body.get("attributes") or {}
+    series_id = body["series"][0]["id"]
+    ptype = attrs.get("production_type") or series_id
+    ftype = attrs.get("forecast_type", "unknown")
+    frame = parse_v2_records(body)
+    out = pd.DataFrame(
+        {
+            "ts_utc": frame["ts_utc"],
+            "production_type": ptype,
+            "mw": frame[series_id],
+            "source": f"{SOURCE}:{ftype}",
+        }
+    ).dropna(subset=["mw"])
+    if issue_time_utc is None:
+        issue = backfill_issue_time(out["ts_utc"], ptype)
+    else:
+        stamp = pd.Timestamp(issue_time_utc).tz_convert("UTC").as_unit(TS_UNIT)
+        issue = pd.Series(stamp, index=out.index)
+    out.insert(0, "issue_time_utc", issue)
+    return out.reset_index(drop=True)
+
+
+def parse_ren_share_forecast_v1(body: Any, issue_time_utc: datetime) -> pd.DataFrame:
+    """Parse the v1 ``/ren_share_forecast`` (columnar) into ``renewable_share`` rows.
+
+    v1 is used because ``/v2/ren_share_forecast`` returned HTTP 500 (decision log #19).
+    """
+    if not isinstance(body, dict) or "unix_seconds" not in body or "ren_share" not in body:
+        raise EnvelopeError("not a v1 ren_share_forecast response")
+    ts = pd.to_datetime(pd.Series(body["unix_seconds"]), unit="s", utc=True).dt.as_unit(TS_UNIT)
+    stamp = pd.Timestamp(issue_time_utc).tz_convert("UTC").as_unit(TS_UNIT)
+    out = pd.DataFrame(
+        {
+            "ts_utc": ts,
+            "kind": "provider_forecast",
+            "issue_time_utc": pd.Series(stamp, index=ts.index),
+            "share_pct": pd.to_numeric(pd.Series(body["ren_share"]), errors="coerce"),
+        }
+    ).dropna(subset=["share_pct"])
+    return out.reset_index(drop=True)
+
+
+def store_generation_actual(engine: Engine, df: pd.DataFrame) -> int:
+    """Validate and upsert ``generation_actual`` rows."""
+    rows = generation_actual_schema().validate(df, lazy=True)
+    rows = rows.assign(ingested_at=pd.Timestamp.now(tz="UTC"))
+    return upsert(engine, "generation_actual", rows, key_columns=["ts_utc", "production_type"])
+
+
+def store_generation_forecast(engine: Engine, df: pd.DataFrame) -> int:
+    """Validate and upsert ``generation_forecast`` rows (every issue is kept)."""
+    rows = generation_forecast_schema().validate(df, lazy=True)
+    keys = ["issue_time_utc", "ts_utc", "production_type"]
+    return upsert(engine, "generation_forecast", rows, key_columns=keys)
+
+
+def store_renewable_share(engine: Engine, df: pd.DataFrame) -> int:
+    """Validate and upsert ``renewable_share`` rows (actuals and provider forecasts)."""
+    rows = renewable_share_schema().validate(df, lazy=True)
+    return upsert(engine, "renewable_share", rows, constraint="renewable_share_key")
+
+
+def load_generation(
+    client: EnergyChartsClient, engine: Engine, start: date, end: date, refresh: bool = False
+) -> tuple[int, int]:
+    """Fetch actual generation for local dates; store generation and actual shares."""
+    gen, share = client.fetch_public_power(start, end, refresh=refresh)
+    return store_generation_actual(engine, gen), store_renewable_share(engine, share)
+
+
+def load_forecast_history(
+    client: EnergyChartsClient, engine: Engine, start: date, end: date, refresh: bool = False
+) -> int:
+    """Back-fill day-ahead provider forecasts (assumed issue times) for all production types."""
+    total = 0
+    for ptype in settings.ingestion.forecast_production_types:
+        df = client.fetch_power_forecast(ptype, "day-ahead", start, end, refresh=refresh)
+        total += store_generation_forecast(engine, df)
+    return total
+
+
+def load_forecast_snapshot(client: EnergyChartsClient, engine: Engine, today: date) -> int:
+    """Store the provider forecasts available right now for today and tomorrow.
+
+    Wind/solar use the newest ('current') forecast; load only exists as 'day-ahead'. The
+    issue time is the real fetch time, so these rows are always safe to use at the cutoff.
+    """
+    total = 0
+    tomorrow = today + timedelta(days=1)
+    for ptype in settings.ingestion.forecast_production_types:
+        ftype = "day-ahead" if ptype == "load" else "current"
+        df = client.fetch_power_forecast(ptype, ftype, today, tomorrow, live=True, refresh=True)
+        total += store_generation_forecast(engine, df)
+    total += store_renewable_share(engine, client.fetch_ren_share_forecast())
+    return total

@@ -64,6 +64,7 @@ class ApiResponse:
     storage_path: Path
     from_cache: bool
     license: str | None
+    fetched_at: datetime
 
 
 class RateLimiter:
@@ -222,7 +223,9 @@ class ApiClient:
             return min(exc.retry_after, self.backoff_max)
         return float(min(self.backoff_base ** (state.attempt_number - 1), self.backoff_max))
 
-    def _request_once(self, endpoint: str, params: JsonParams) -> tuple[Any, Path, str | None]:
+    def _request_once(
+        self, endpoint: str, params: JsonParams
+    ) -> tuple[Any, Path, str | None, datetime]:
         self.limiter.acquire(endpoint)
         fetched_at = datetime.now(UTC)
         url = f"{self.base_url}/{endpoint.lstrip('/')}"
@@ -246,15 +249,17 @@ class ApiClient:
         path = self._save(endpoint, params, fetched_at, body)
         self._log_call(endpoint, params, fetched_at, 200, license_, str(path))
         log.info("%s %s %s -> 200, saved %s", self.source, endpoint, dict(params), path.name)
-        return body, path, license_
+        return body, path, license_, fetched_at
 
     def get(self, endpoint: str, params: JsonParams, refresh: bool = False) -> ApiResponse:
         """GET ``endpoint`` with ``params``; use the raw cache unless ``refresh`` is True."""
         if not refresh:
             cached = self.cached_path(endpoint, params)
             if cached is not None:
-                body = json.loads(cached.read_text(encoding="utf-8"))["body"]
-                return ApiResponse(body, cached, True, self._license(body))
+                record = json.loads(cached.read_text(encoding="utf-8"))
+                body = record["body"]
+                fetched = datetime.fromisoformat(record["fetched_at"])
+                return ApiResponse(body, cached, True, self._license(body), fetched)
 
         retrying = Retrying(
             stop=stop_after_attempt(self.max_attempts),
@@ -263,8 +268,8 @@ class ApiClient:
             sleep=self._sleep,
             reraise=True,
         )
-        body, path, license_ = retrying(self._request_once, endpoint, params)
-        return ApiResponse(body, path, False, license_)
+        body, path, license_, fetched_at = retrying(self._request_once, endpoint, params)
+        return ApiResponse(body, path, False, license_, fetched_at)
 
     def close(self) -> None:
         """Close the underlying HTTP connection pool."""
