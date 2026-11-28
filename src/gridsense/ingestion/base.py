@@ -140,8 +140,10 @@ class ApiClient:
         sleep: Callable[[float], None] = time.sleep,
         limiter: RateLimiter | None = None,
         timeout: float = 60.0,
+        default_license: str | None = None,
     ) -> None:
         self.source = source
+        self.default_license = default_license
         self.base_url = base_url.rstrip("/")
         self.data_dir = Path(data_dir)
         self.engine = engine
@@ -177,13 +179,13 @@ class ApiClient:
         path.write_text(json.dumps(record), encoding="utf-8")
         return path
 
-    @staticmethod
-    def _license(body: Any) -> str | None:
+    def _license(self, body: Any) -> str | None:
+        """License from the response body, else the source's documented default."""
         if isinstance(body, dict):
             lic = body.get("license")
             if lic is not None:
                 return lic if isinstance(lic, str) else json.dumps(lic)
-        return None
+        return self.default_license
 
     # ------------------------------------------------------------- audit log
     def _log_call(

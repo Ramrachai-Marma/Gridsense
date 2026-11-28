@@ -68,8 +68,16 @@ class Location(BaseModel):
 
 
 class WeatherConfig(BaseModel):
-    """Weather locations."""
+    """Open-Meteo endpoints, variables and locations."""
 
+    forecast_url: str
+    previous_runs_url: str
+    max_calls_per_minute: int
+    variables: list[str]
+    forecast_days: int
+    history_lead_days: int
+    history_availability_lag_hours: int
+    history_start: date
     locations: dict[str, Location]
 
 

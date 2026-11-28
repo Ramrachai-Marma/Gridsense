@@ -228,3 +228,12 @@ def test_parse_retry_after() -> None:
     assert parse_retry_after("garbage") is None
     now = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
     assert parse_retry_after("Sat, 28 Nov 2026 12:00:45 GMT", now=now) == 45.0
+
+
+def test_default_license_when_body_has_none(tmp_path: Path) -> None:
+    """Sources without a license field (Open-Meteo) use the documented default."""
+    clock = FakeClock()
+    handler, _ = sequence(httpx.Response(200, json=[{"x": 1}]))
+    client = make_client(tmp_path, handler, clock)
+    client.default_license = "CC BY 4.0 (Open-Meteo.com)"
+    assert client.get("/v1/forecast", {"a": 1}).license == "CC BY 4.0 (Open-Meteo.com)"

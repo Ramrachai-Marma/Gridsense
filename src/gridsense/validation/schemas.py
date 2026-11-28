@@ -111,6 +111,22 @@ def generation_forecast_schema() -> pa.DataFrameSchema:
     )
 
 
+def weather_forecast_schema() -> pa.DataFrameSchema:
+    """Schema of rows for ``weather_forecast``; issue time must precede the valid time."""
+    return pa.DataFrameSchema(
+        {
+            "issue_time_utc": _utc_ts(),
+            "ts_utc": _utc_ts(),
+            "location": pa.Column(str),
+            "variable": pa.Column(str),
+            "value": pa.Column(float, nullable=False),
+        },
+        unique=["issue_time_utc", "ts_utc", "location", "variable"],
+        strict=True,
+        name="weather_forecast",
+    )
+
+
 def _issue_time_matches_kind(df: pd.DataFrame) -> pd.Series:
     """issue_time_utc is NULL exactly for actual rows."""
     ok: pd.Series = df["issue_time_utc"].isna() == (df["kind"] == "actual")

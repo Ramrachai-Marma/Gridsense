@@ -25,6 +25,17 @@ validation:
   price_review_max: 4000
   resolution_change_date: "2025-10-01"
 weather:
+  # Open-Meteo (free, non-commercial, CC BY 4.0 "Weather data by Open-Meteo.com").
+  forecast_url: https://api.open-meteo.com/v1/forecast
+  previous_runs_url: https://previous-runs-api.open-meteo.com/v1/forecast
+  max_calls_per_minute: 60
+  variables: [wind_speed_100m, wind_speed_10m, shortwave_radiation, direct_radiation, cloud_cover, temperature_2m]
+  forecast_days: 3
+  # History = forecast made `history_lead_days` before valid time; assumed available
+  # `history_availability_lag_hours` after model init. Full coverage from history_start.
+  history_lead_days: 2
+  history_availability_lag_hours: 6
+  history_start: "2024-03-01"
   locations:
     hamburg: {lat: 53.55, lon: 9.99, weight: 1}
     husum: {lat: 54.48, lon: 9.05, weight: 1}
