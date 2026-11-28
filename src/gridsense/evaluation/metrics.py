@@ -85,36 +85,50 @@ def skill(model_mae: float, baseline_mae: float) -> float:
 
 def evaluate_day(
     actual: ArrayLike,
-    p10: ArrayLike,
+    p10: ArrayLike | None,
     p50: ArrayLike,
-    p90: ArrayLike,
+    p90: ArrayLike | None,
     baseline_p50: ArrayLike | None = None,
     k: int = TOP_K,
 ) -> dict[str, Any]:
-    """All Section 12.2 metrics for one delivery day (columns of ``evaluation_daily``)."""
-    y, q10, q50, q90 = _arrays(actual, p10, p50, p90)
+    """All Section 12.2 metrics for one delivery day (columns of ``evaluation_daily``).
+
+    ``p10``/``p90`` may be None for a point-only model; interval metrics are then None.
+    """
+    y, q50 = _arrays(actual, p50)
     row: dict[str, Any] = {
         "mae": mae(y, q50),
         "rmse": rmse(y, q50),
-        "pinball_p10": pinball(y, q10, 0.1),
+        "pinball_p10": None,
         "pinball_p50": pinball(y, q50, 0.5),
-        "pinball_p90": pinball(y, q90, 0.9),
-        "coverage_p10_p90": coverage(y, q10, q90),
+        "pinball_p90": None,
+        "coverage_p10_p90": None,
         "top_k_hit_rate": top_k_hit_rate(y, q50, k),
         "n_slots": len(y),
         "baseline_mae": None,
     }
+    if p10 is not None and p90 is not None:
+        _, q10, q90 = _arrays(y, p10, p90)
+        row["pinball_p10"] = pinball(y, q10, 0.1)
+        row["pinball_p90"] = pinball(y, q90, 0.9)
+        row["coverage_p10_p90"] = coverage(y, q10, q90)
     if baseline_p50 is not None:
         row["baseline_mae"] = mae(y, baseline_p50)
     return row
 
 
 def aggregate(rows: Sequence[dict[str, Any]]) -> dict[str, float]:
-    """Slot-weighted aggregate of daily metric rows (RMSE recombined from daily MSE)."""
+    """Slot-weighted aggregate of daily metric rows (RMSE recombined from daily MSE).
+
+    A metric missing (None) on any day is left out of the aggregate.
+    """
     if not rows:
         raise ValueError("no daily rows")
     n = np.array([r["n_slots"] for r in rows], dtype=float)
     w = n / n.sum()
+
+    def present(key: str) -> bool:
+        return all(r.get(key) is not None for r in rows)
 
     def wmean(key: str) -> float:
         return float(np.sum(w * np.array([r[key] for r in rows], dtype=float)))
@@ -122,15 +136,15 @@ def aggregate(rows: Sequence[dict[str, Any]]) -> dict[str, float]:
     out = {
         "mae": wmean("mae"),
         "rmse": float(np.sqrt(np.sum(w * np.array([r["rmse"] ** 2 for r in rows])))),
-        "pinball_p10": wmean("pinball_p10"),
         "pinball_p50": wmean("pinball_p50"),
-        "pinball_p90": wmean("pinball_p90"),
-        "coverage_p10_p90": wmean("coverage_p10_p90"),
         "top_k_hit_rate": float(np.mean([r["top_k_hit_rate"] for r in rows])),  # per day
         "n_days": float(len(rows)),
         "n_slots": float(n.sum()),
     }
-    if all(r.get("baseline_mae") is not None for r in rows):
+    for key in ["pinball_p10", "pinball_p90", "coverage_p10_p90"]:
+        if present(key):
+            out[key] = wmean(key)
+    if present("baseline_mae"):
         out["baseline_mae"] = wmean("baseline_mae")
         out["skill"] = skill(out["mae"], out["baseline_mae"])
     return out

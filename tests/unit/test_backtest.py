@@ -171,3 +171,34 @@ def test_log_to_mlflow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert run.data.metrics["mae"] == pytest.approx(result.summary["mae"])
     artifacts = {a.path for a in mlflow.MlflowClient().list_artifacts(run_id, "backtest")}
     assert "backtest/backtest_predictions_seasonal_naive_7d.parquet" in artifacts
+
+
+def test_cli_helpers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Model factory, MLflow params and the cached feature table (no database needed)."""
+    from gridsense.config import settings
+    from gridsense.evaluation import backtest as bt
+    from gridsense.features import build
+    from gridsense.models.lgbm import LGBMQuantileModel
+
+    assert isinstance(bt.make_model("naive_1d", None, DATA, []), BaselineModel)  # type: ignore[arg-type]
+    assert bt.model_params(BaselineModel("naive_1d")) == ({}, "baseline")
+
+    calls: list[tuple[date, date]] = []
+    table = pd.DataFrame({"ts_utc": [pd.Timestamp("2026-01-01", tz="UTC")],
+                          "delivery_date": [date(2026, 1, 1)]})  # fmt: skip
+
+    def fake_build(engine: object, first: date, last: date) -> pd.DataFrame:
+        calls.append((first, last))
+        return table
+
+    monkeypatch.setattr(settings, "gridsense_data_dir", str(tmp_path))
+    monkeypatch.setattr(build, "build_feature_table", fake_build)
+    first, last = date(2026, 1, 1), date(2026, 1, 2)
+    bt.feature_table(None, first, last)  # type: ignore[arg-type]
+    cached = bt.feature_table(None, first, last)  # type: ignore[arg-type]
+    assert calls == [(first, last)] and len(cached) == 1  # second call reads the Parquet cache
+
+    model = bt.make_model("lgbm_p50", None, DATA, [last])  # type: ignore[arg-type]
+    assert isinstance(model, LGBMQuantileModel) and model.quantiles == (0.5,)
+    params, kind = bt.model_params(model)
+    assert kind == "model" and params["quantiles"] == "0.5" and "lgbm_learning_rate" in params

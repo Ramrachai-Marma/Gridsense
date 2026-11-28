@@ -92,6 +92,15 @@ class SchedulesConfig(BaseModel):
     ingest_forecasts: time
 
 
+class ModelConfig(BaseModel):
+    """LightGBM quantile model settings (spec 11.3 start parameters)."""
+
+    lgbm_params: dict[str, float | int]
+    validation_days: int = 28
+    early_stopping_rounds: int = 100
+    refit_full_window: bool = True
+
+
 class BacktestConfig(BaseModel):
     """Walk-forward backtest settings."""
 
@@ -199,6 +208,7 @@ class Settings(BaseSettings):
     validation: ValidationConfig
     weather: WeatherConfig
     schedules: SchedulesConfig
+    model: ModelConfig
     backtest: BacktestConfig
     promotion: PromotionConfig
     monitoring: MonitoringConfig

@@ -28,6 +28,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol
 
+import numpy as np
 import pandas as pd
 from sqlalchemy import Engine, text
 
@@ -77,6 +78,8 @@ class BacktestResult:
     daily: pd.DataFrame
     summary: dict[str, float]
     fits: list[dict[str, Any]] = field(default_factory=list)
+    params: dict[str, Any] = field(default_factory=dict)  # extra MLflow params of the model
+    kind: str = "baseline"
 
 
 def with_availability(prices: pd.Series) -> pd.DataFrame:
@@ -139,7 +142,7 @@ def run_backtest(
             model.fit(history, day)
             fits.append(
                 {"target_day": day, "cutoff": cutoff, "train_end": history.index.max(),
-                 "train_rows": len(history)}
+                 "train_rows": len(history), **getattr(model, "last_fit_info", {})}
             )  # fmt: skip
         fc = model.predict(history, day).set_index("ts_utc")
         slots = day_index(day)
@@ -148,12 +151,19 @@ def run_backtest(
         fc["baseline_p50"] = same_slot_reference(history["y"], day, SKILL_BASELINE_LAG_DAYS)
         fc["delivery_date"] = day
         preds.append(fc)
-        ok = fc[["actual", "p10", "p50", "p90", "baseline_p50"]].notna().all(axis=1)
+        ok = fc[["actual", "p50", "baseline_p50"]].notna().all(axis=1)
         if not ok.any():
             log.warning("%s %s: no slot with actual and forecast, skipped", model.name, day)
             continue
         e = fc.loc[ok]
-        row = evaluate_day(e["actual"], e["p10"], e["p50"], e["p90"], e["baseline_p50"])
+        has_interval = bool(e[["p10", "p90"]].notna().all().all())
+        row = evaluate_day(
+            e["actual"],
+            e["p10"] if has_interval else None,
+            e["p50"],
+            e["p90"] if has_interval else None,
+            e["baseline_p50"],
+        )
         daily.append({"delivery_date": day, **row, "n_missing": int((~ok).sum())})
     predictions = pd.concat(preds).rename_axis("ts_utc").reset_index()
     daily_df = pd.DataFrame(daily)
@@ -178,9 +188,10 @@ def log_to_mlflow(result: BacktestResult, test_days: list[date], cfg: BacktestCo
         mlflow.set_tracking_uri(settings.mlflow_tracking_uri)
     mlflow.set_experiment(EXPERIMENT)
     with mlflow.start_run(run_name=f"{result.model} {test_days[0]}..{test_days[-1]}") as run:
-        mlflow.set_tags({"model": result.model, "target": "price", "kind": "baseline"})
+        mlflow.set_tags({"model": result.model, "target": "price", "kind": result.kind})
         mlflow.log_params(
             {
+                **result.params,
                 "model": result.model,
                 "min_train_days": cfg.min_train_days,
                 "test_days": cfg.test_days,
@@ -194,20 +205,78 @@ def log_to_mlflow(result: BacktestResult, test_days: list[date], cfg: BacktestCo
         mlflow.log_metrics({k: float(v) for k, v in result.summary.items()})
         daily = result.daily[["mae", "coverage_p10_p90"]].to_numpy(dtype=float)
         for step, (day_mae, day_cov) in enumerate(daily):
-            mlflow.log_metrics({"daily_mae": day_mae, "daily_coverage": day_cov}, step=step)
+            step_metrics = {"daily_mae": day_mae}
+            if not np.isnan(day_cov):
+                step_metrics["daily_coverage"] = day_cov
+            mlflow.log_metrics(step_metrics, step=step)
         with tempfile.TemporaryDirectory() as tmp:
             pred_path = Path(tmp) / f"backtest_predictions_{result.model}.parquet"
             result.predictions.to_parquet(pred_path, index=False)
             daily_path = Path(tmp) / f"backtest_daily_{result.model}.csv"
             result.daily.to_csv(daily_path, index=False)
+            pd.DataFrame(result.fits).to_csv(Path(tmp) / f"fits_{result.model}.csv", index=False)
             mlflow.log_artifacts(tmp, artifact_path="backtest")
         return str(run.info.run_id)
 
 
+MODEL_NAMES = [*BASELINES, "lgbm_p50"]
+
+
+def feature_table(engine: Engine, first_day: date, last_day: date) -> pd.DataFrame:
+    """Training feature table, cached as Parquet per feature version and date range."""
+    from gridsense.features.build import FEATURE_VERSION, build_feature_table
+
+    folder = Path(settings.gridsense_data_dir) / "features"
+    path = folder / f"features_v{FEATURE_VERSION}_{first_day}_{last_day}.parquet"
+    if path.exists():
+        log.info("feature table from cache %s", path)
+        return pd.read_parquet(path)
+    t0 = time.monotonic()
+    table = build_feature_table(engine, first_day, last_day)
+    folder.mkdir(parents=True, exist_ok=True)
+    table.to_parquet(path, index=False)
+    log.info("built feature table (%d rows) in %.0f s: %s", len(table), time.monotonic() - t0, path)
+    return table
+
+
+def make_model(name: str, engine: Engine, data: pd.DataFrame, days: list[date]) -> BacktestModel:
+    """Baseline adapter or LightGBM model (which needs the feature table)."""
+    if name in BASELINES:
+        return BaselineModel(name)
+    from gridsense.features.build import LOOKBACK_DAYS
+    from gridsense.models.lgbm import LGBMQuantileModel
+
+    first = min(data["delivery_date"]) + timedelta(days=LOOKBACK_DAYS)
+    table = feature_table(engine, first, days[-1])
+    return LGBMQuantileModel(features=table, quantiles=(0.5,), name=name)
+
+
+def model_params(model: BacktestModel) -> tuple[dict[str, Any], str]:
+    """Extra MLflow params and the run kind for a model."""
+    from gridsense.features.build import FEATURE_VERSION
+    from gridsense.models.lgbm import LGBMQuantileModel
+
+    if not isinstance(model, LGBMQuantileModel):
+        return {}, "baseline"
+    params: dict[str, Any] = {f"lgbm_{k}": v for k, v in model.params.items()}
+    params.update(
+        {
+            "quantiles": ",".join(str(q) for q in model.quantiles),
+            "feature_version": FEATURE_VERSION,
+            "n_features": len(model.feature_columns),
+            "features": ",".join(model.feature_columns)[:6000],
+            "validation_days": model.validation_days,
+            "early_stopping_rounds": model.early_stopping_rounds,
+            "refit_full_window": model.refit_full_window,
+        }
+    )
+    return params, "model"
+
+
 def main() -> None:
-    """Command-line entry point: backtest the baselines and log them to MLflow."""
-    parser = argparse.ArgumentParser(description="Walk-forward backtest of the baselines")
-    parser.add_argument("--models", nargs="+", default=list(BASELINES), choices=list(BASELINES))
+    """Command-line entry point: backtest models and log them to MLflow."""
+    parser = argparse.ArgumentParser(description="Walk-forward backtest")
+    parser.add_argument("--models", nargs="+", default=list(BASELINES), choices=MODEL_NAMES)
     parser.add_argument("--no-mlflow", action="store_true", help="print results only")
     args = parser.parse_args()
     for stream in (sys.stdout, sys.stderr):  # MLflow prints emoji; Windows consoles are cp1252
@@ -217,13 +286,16 @@ def main() -> None:
 
     from gridsense.db import get_engine
 
+    engine = get_engine()
     cfg = settings.backtest
-    data = with_availability(load_prices(get_engine()))
+    data = with_availability(load_prices(engine))
     days = select_test_days(data, cfg)
     log.info("test period %s..%s (%d days)", days[0], days[-1], len(days))
     for name in args.models:
+        model = make_model(name, engine, data, days)
         t0 = time.monotonic()
-        result = run_backtest(BaselineModel(name), data, days, cfg.retrain_every_days)
+        result = run_backtest(model, data, days, cfg.retrain_every_days)
+        result.params, result.kind = model_params(model)
         shown = {k: round(v, 3) for k, v in result.summary.items()}
         log.info("%s: %s (%.0f s)", name, shown, time.monotonic() - t0)
         if not args.no_mlflow:

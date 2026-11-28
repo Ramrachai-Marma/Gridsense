@@ -38,7 +38,12 @@ from sqlalchemy import Connection, Engine, text
 
 from gridsense.config import settings
 from gridsense.models.baselines import day_index, same_slot_reference
-from gridsense.timeutils import local_midnight_utc, local_tz, price_available_at
+from gridsense.timeutils import (
+    forecast_cutoff,
+    local_midnight_utc,
+    local_tz,
+    price_available_at,
+)
 from gridsense.validation.schemas import TS_UNIT
 
 FEATURE_VERSION = "2"
@@ -384,8 +389,10 @@ def _weather_features(out: pd.DataFrame, inputs: FeatureInputs) -> FloatArray:
     slots = out.index
     latest = _latest(inputs.weather, ["location", "variable"])
     weights = {name: loc.weight for name, loc in settings.weather.locations.items()}
-    latest = latest.assign(w=latest["location"].map(weights)).dropna(subset=["w"])
-    latest = latest.assign(wv=latest["w"] * latest["value"])
+    # astype(float): an empty slice (days before weather history) keeps string dtypes
+    w = latest["location"].map(weights).astype(float)
+    latest = latest.assign(w=w).dropna(subset=["w"])
+    latest = latest.assign(wv=latest["w"] * latest["value"].astype(float))
     grouped = latest.groupby(["ts_utc", "variable"])
     avg = (grouped["wv"].sum() / grouped["w"].sum()).unstack("variable")
     issue = latest.groupby("ts_utc")["issue_time_utc"].max()
@@ -453,3 +460,15 @@ def compute_features(target_day: date, as_of: datetime, inputs: FeatureInputs) -
 def build_features(target_day: date, as_of: datetime, conn: Engine | Connection) -> pd.DataFrame:
     """Return one row per slot of ``target_day`` using only data available at ``as_of`` (UTC)."""
     return compute_features(target_day, as_of, load_inputs(conn, target_day, target_day))
+
+
+def build_feature_table(conn: Engine | Connection, first_day: date, last_day: date) -> pd.DataFrame:
+    """Features for every day, each built as of its own forecast cutoff (training data).
+
+    Inputs are read once; every day goes through :func:`compute_features`, so each row is
+    exactly what the live forecast would have seen at that day's cutoff.
+    """
+    inputs = load_inputs(conn, first_day, last_day)
+    days = [first_day + timedelta(days=i) for i in range((last_day - first_day).days + 1)]
+    frames = [compute_features(d, forecast_cutoff(d), inputs) for d in days]
+    return pd.concat(frames, ignore_index=True)

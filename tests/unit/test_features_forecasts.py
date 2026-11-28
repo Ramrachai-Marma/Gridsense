@@ -169,3 +169,13 @@ def test_late_weather_issue_alone_is_caught() -> None:
     with pytest.raises(LeakageError, match="1 feature row"):
         assert_no_leakage(features_from(TARGET, AS_OF, leaky))
     assert_no_leakage(compute_features(TARGET, AS_OF, leaky))
+
+
+def test_day_without_weather_history() -> None:
+    """A day before the weather history (empty slice of a string-typed frame) is flagged."""
+    wx = INPUTS.weather.astype({"location": "string[pyarrow]", "variable": "string[pyarrow]"})
+    f = compute_features(
+        TARGET + timedelta(days=30), forecast_cutoff(TARGET + timedelta(days=30)),
+        FeatureInputs(prices=INPUTS.prices, weather=wx),
+    )  # fmt: skip
+    assert (f["weather_missing"] == 1).all() and f["temp_fc"].isna().all()

@@ -50,6 +50,20 @@ weather:
 schedules:
   # Local Europe/Berlin times (spec Section 14).
   ingest_forecasts: "09:30"
+model:
+  # Spec 11.3 start parameters (tuned in Step 4.5). subsample needs subsample_freq > 0 in LightGBM.
+  lgbm_params:
+    n_estimators: 2000
+    learning_rate: 0.03
+    num_leaves: 63
+    min_child_samples: 50
+    subsample: 0.8
+    subsample_freq: 1
+    colsample_bytree: 0.8
+    random_state: 42
+  validation_days: 28        # early stopping on the last 28 days of the training window
+  early_stopping_rounds: 100
+  refit_full_window: true    # refit on the whole window with the best iteration count
 backtest:
   min_train_days: 365
   test_days: 180
