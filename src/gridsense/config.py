@@ -53,6 +53,7 @@ class IngestionConfig(BaseModel):
     reingest_days: int
     forecast_production_types: list[str]
     backfill_forecast_issue_local: dict[str, time]
+    actual_generation_lag_minutes: int = 180
 
 
 class ValidationConfig(BaseModel):

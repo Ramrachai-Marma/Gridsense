@@ -13,6 +13,9 @@ ingestion:
   backfill_start: "2022-01-01"
   reingest_days: 7
   forecast_production_types: [solar, wind_onshore, wind_offshore, load]
+  # Actual generation of a slot is public about 2 h after the slot ends (observed 2026-11-28);
+  # features treat it as known 180 min after the slot end.
+  actual_generation_lag_minutes: 180
   # Assumed publication time (local, D-1) of provider day-ahead forecasts when back-filling
   # history whose real issue time is unknown. EU 543/2013: wind/solar by 18:00, load 2 h
   # before day-ahead gate closure. Live snapshots use the real fetch time instead.
