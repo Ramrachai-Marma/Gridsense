@@ -27,5 +27,5 @@
 
 ## Step 1.6 — Continuous integration
 - Built: `.github/workflows/ci.yml` (uv + cache, ruff check, ruff format --check, mypy src/, pytest with coverage >= 80 %, PostgreSQL 16 service for DB tests); valid manual-only `deploy.yml` placeholder; one-page `docs/design.md`. All CI commands pass locally: 64 tests, coverage 98.65 %.
-- Problems: the green tick on GitHub cannot be verified yet: the repo is not pushed (needs the owner's GitHub login); the owner asked to get everything running locally first.
-- Decided: push to GitHub is deferred to after the local build; CI uses a Postgres service so migration tests run instead of being skipped.
+- Problems: remote repo already had an `Initial commit` (MIT LICENSE); local commits were rebased on top of it to keep the license.
+- Decided: CI uses a Postgres service so migration tests run instead of being skipped. Verified: pushed to github.com/Ramrachai-Marma/Gridsense, run 46085586149 = success (all steps green). Phase 1 DoD met (Docker variant of `make up` still untested).
