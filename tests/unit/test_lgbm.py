@@ -98,3 +98,77 @@ def test_unknown_quantile_and_unfitted_model() -> None:
         LGBMQuantileModel(features=TABLE, quantiles=(0.3,))
     with pytest.raises(RuntimeError):
         model().predict(DATA, TEST_DAYS[0])
+
+
+def test_quantiles_never_cross_and_intervals_are_scored() -> None:
+    """p10 <= p50 <= p90 on every slot; pinball loss and P10-P90 coverage are reported."""
+    m = model(quantiles=(0.1, 0.5, 0.9), name="lgbm_quantiles")
+    result = run_backtest(m, DATA, TEST_DAYS, retrain_every_days=7)
+    p = result.predictions
+    assert p[["p10", "p50", "p90"]].notna().all().all()
+    assert ((p["p10"] <= p["p50"]) & (p["p50"] <= p["p90"])).all()
+    s = result.summary
+    assert {"pinball_p10", "pinball_p50", "pinball_p90", "coverage_p10_p90"} <= set(s)
+    assert 0.5 < s["coverage_p10_p90"] < 0.97  # noise sigma 3 -> roughly 80 % inside
+    assert s["pinball_p10"] < s["pinball_p50"]  # tails are cheaper to miss than the median
+    assert set(result.fits[0]) >= {"best_iteration_p10", "best_iteration_p50", "best_iteration_p90"}
+
+
+def test_crossing_raw_predictions_are_sorted() -> None:
+    """Even if the raw quantile models cross, the output is sorted per slot."""
+
+    class Fixed:
+        def __init__(self, value: float) -> None:
+            self.value = value
+
+        def predict(self, X: pd.DataFrame) -> np.ndarray:
+            return np.full(len(X), self.value)
+
+    m = model(quantiles=(0.1, 0.5, 0.9))
+    m.models = {0.1: Fixed(90.0), 0.5: Fixed(50.0), 0.9: Fixed(10.0)}  # type: ignore[dict-item]
+    fc = m.predict(DATA, TEST_DAYS[0])
+    assert (fc["p10"] == 10).all() and (fc["p50"] == 50).all() and (fc["p90"] == 90).all()
+
+
+def test_conformal_offset_by_hand() -> None:
+    """Residuals y - pred = 1..10 -> offset for p90 = 90 % quantile = 9.1; p50 is never shifted."""
+
+    class Zero:
+        def predict(self, X: pd.DataFrame) -> np.ndarray:
+            return np.zeros(len(X))
+
+    m = model(quantiles=(0.1, 0.5, 0.9))
+    X = pd.DataFrame({"a": range(10)})
+    y = pd.Series(np.arange(1.0, 11.0))
+    assert m._calibration_offset(0.9, Zero(), X, y) == pytest.approx(9.1)  # type: ignore[arg-type]
+    assert m._calibration_offset(0.1, Zero(), X, y) == pytest.approx(1.9)  # type: ignore[arg-type]
+    assert m._calibration_offset(0.5, Zero(), X, y) == 0.0  # type: ignore[arg-type]
+    off = model(quantiles=(0.1, 0.5, 0.9), conformal_calibration=False)
+    assert off._calibration_offset(0.9, Zero(), X, y) == 0.0  # type: ignore[arg-type]
+
+
+def test_offsets_are_applied_and_logged() -> None:
+    """Fitted offsets shift p10/p90 predictions and appear in the fit info."""
+    m = model(quantiles=(0.1, 0.5, 0.9))
+    m.fit(DATA, TEST_DAYS[0])
+    assert m.offsets[0.5] == 0.0 and {"offset_p10", "offset_p90"} <= set(m.last_fit_info)
+    raw90 = m.models[0.9].predict(TABLE.loc[TABLE["delivery_date"] == TEST_DAYS[0],
+                                            m.feature_columns])  # fmt: skip
+    fc = m.predict(DATA, TEST_DAYS[0])
+    assert np.allclose(np.sort(np.column_stack([fc["p90"]]), axis=1).ravel(),
+                       np.maximum(raw90 + m.offsets[0.9], fc["p50"]))  # fmt: skip
+
+
+def test_backtest_with_rolling_calibration_keeps_raw_and_no_crossing() -> None:
+    """With a calibrator the raw model interval is kept and the result still never crosses."""
+    from gridsense.models.calibration import RollingConformal
+
+    days = [date(2025, 3, 10) + timedelta(days=i) for i in range(28)]
+    m = model(quantiles=(0.1, 0.5, 0.9))
+    result = run_backtest(m, DATA, days, 14, RollingConformal(window_days=28, min_days=14))
+    p = result.predictions
+    assert {"p10_model", "p90_model"} <= set(p.columns)
+    first14 = p["delivery_date"] < days[14]
+    assert (p.loc[first14, "p10"] == p.loc[first14, "p10_model"]).all()  # warm-up: unchanged
+    assert not (p.loc[~first14, "p90"] == p.loc[~first14, "p90_model"]).all()  # calibrated
+    assert ((p["p10"] <= p["p50"]) & (p["p50"] <= p["p90"])).all()

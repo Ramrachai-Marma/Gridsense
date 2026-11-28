@@ -1,7 +1,7 @@
 # GridSense developer commands. Recipes are kept shell-neutral (work in sh and cmd).
 PYTHON_VERSION ?= 3.12
 
-MODELS ?= naive_1d seasonal_naive_7d lgbm_p50
+MODELS ?= naive_1d seasonal_naive_7d lgbm_quantiles
 
 .PHONY: setup lint test migrate up down status up-docker down-docker backfill eda backtest train forecast serve dashboard
 

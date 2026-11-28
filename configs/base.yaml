@@ -64,6 +64,16 @@ model:
   validation_days: 28        # early stopping on the last 28 days of the training window
   early_stopping_rounds: 100
   refit_full_window: true    # refit on the whole window with the best iteration count
+  conformal_calibration: true  # shift p10/p90 by held-out residual quantiles (decision #40)
+  rolling_calibration: true    # daily width-scaled conformal from past forecasts (decision #41)
+  calibration_window_days: 56
+  calibration_min_days: 14
+tuning:
+  n_trials: 50
+  window_days: 56          # tuning window = the 56 days before the backtest test period
+  retrain_every_days: 28
+  timeout_minutes: 240
+  seed: 42
 backtest:
   min_train_days: 365
   test_days: 180

@@ -4,6 +4,10 @@
 - early stopping on a time-ordered validation split: the last ``model.validation_days`` (28)
   delivery days of the training window; then (``model.refit_full_window``) a refit on the whole
   window with the best number of trees, so the newest days are not left out of the final model
+- conformal calibration of the tail quantiles (``model.conformal_calibration``): the
+  early-stopped model (trained without the validation days) predicts the validation days; the
+  empirical q-quantile of ``y - pred_q`` there is added to every later p10/p90 prediction, so
+  that q of the actuals fall below it (split-conformal / CQR, per tail). p50 is not shifted.
 - predictions of several quantiles are sorted per slot, so p10 <= p50 <= p90 (no crossing)
 
 The model reads its inputs from a feature table (:func:`build_feature_table`) in which every
@@ -40,8 +44,12 @@ class LGBMQuantileModel:
     validation_days: int = field(default_factory=lambda: settings.model.validation_days)
     early_stopping_rounds: int = field(default_factory=lambda: settings.model.early_stopping_rounds)
     refit_full_window: bool = field(default_factory=lambda: settings.model.refit_full_window)
+    conformal_calibration: bool = field(
+        default_factory=lambda: settings.model.conformal_calibration
+    )
     models: dict[float, lgb.LGBMRegressor] = field(default_factory=dict, init=False)
     best_iterations: dict[float, int] = field(default_factory=dict, init=False)
+    offsets: dict[float, float] = field(default_factory=dict, init=False)
     last_fit_info: dict[str, Any] = field(default_factory=dict, init=False)
 
     def __post_init__(self) -> None:
@@ -83,6 +91,7 @@ class LGBMQuantileModel:
                 callbacks=[lgb.early_stopping(self.early_stopping_rounds, verbose=False)],
             )  # fmt: skip
             best = int(model.best_iteration_ or model.n_estimators)
+            self.offsets[q] = self._calibration_offset(q, model, X.loc[is_val], y.loc[is_val])
             if self.refit_full_window:
                 model = self._regressor(q, n_estimators=best).fit(X, y)
             self.models[q] = model
@@ -92,7 +101,17 @@ class LGBMQuantileModel:
             "train_first_day": rows["delivery_date"].min(),
             "train_last_day": last_day,
             **{f"best_iteration_{QUANTILE_COLUMNS[q]}": b for q, b in self.best_iterations.items()},
+            **{f"offset_{QUANTILE_COLUMNS[q]}": o for q, o in self.offsets.items()},
         }
+
+    def _calibration_offset(
+        self, q: float, model: lgb.LGBMRegressor, X_val: pd.DataFrame, y_val: pd.Series
+    ) -> float:
+        """Shift that makes a share ``q`` of the held-out actuals fall below p_q (0 for p50)."""
+        if not self.conformal_calibration or q == 0.5 or len(y_val) == 0:
+            return 0.0
+        residuals = y_val.to_numpy(dtype=float) - np.asarray(model.predict(X_val))
+        return float(np.quantile(residuals, q))
 
     # ---------------------------------------------------------------- prediction
     def predict(self, history: pd.DataFrame, target_day: date) -> pd.DataFrame:
@@ -102,7 +121,8 @@ class LGBMQuantileModel:
         rows = self._table.loc[self._table["delivery_date"] == target_day]
         X = rows[self.feature_columns]
         qs = sorted(self.models)
-        preds = np.column_stack([self.models[q].predict(X) for q in qs])
+        raw = [np.asarray(self.models[q].predict(X)) + self.offsets.get(q, 0.0) for q in qs]
+        preds = np.column_stack(raw)
         preds = np.sort(preds, axis=1)  # non-crossing quantiles
         out = pd.DataFrame({"ts_utc": rows.index})
         for col in QUANTILE_COLUMNS.values():

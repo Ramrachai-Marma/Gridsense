@@ -99,6 +99,20 @@ class ModelConfig(BaseModel):
     validation_days: int = 28
     early_stopping_rounds: int = 100
     refit_full_window: bool = True
+    conformal_calibration: bool = True
+    rolling_calibration: bool = True
+    calibration_window_days: int = 56
+    calibration_min_days: int = 14
+
+
+class TuningConfig(BaseModel):
+    """Optuna search (spec 11.3): objective = backtest MAE of p50 on the tuning window."""
+
+    n_trials: int = 50
+    window_days: int = 56  # days right before the backtest test period (never the test days)
+    retrain_every_days: int = 28
+    timeout_minutes: int = 240
+    seed: int = 42
 
 
 class BacktestConfig(BaseModel):
@@ -209,6 +223,7 @@ class Settings(BaseSettings):
     weather: WeatherConfig
     schedules: SchedulesConfig
     model: ModelConfig
+    tuning: TuningConfig = TuningConfig()
     backtest: BacktestConfig
     promotion: PromotionConfig
     monitoring: MonitoringConfig

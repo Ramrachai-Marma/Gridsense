@@ -35,6 +35,7 @@ from sqlalchemy import Engine, text
 from gridsense.config import BacktestConfig, settings
 from gridsense.evaluation.metrics import aggregate, evaluate_day
 from gridsense.models.baselines import BASELINES, day_index, same_slot_reference
+from gridsense.models.calibration import RollingConformal
 from gridsense.timeutils import forecast_cutoff, local_tz, price_available_at
 from gridsense.validation.schemas import TS_UNIT
 
@@ -130,8 +131,14 @@ def run_backtest(
     data: pd.DataFrame,
     test_days: list[date],
     retrain_every_days: int,
+    calibrator: RollingConformal | None = None,
 ) -> BacktestResult:
-    """Walk forward over ``test_days``; every input is cut at the cutoff of the predicted day."""
+    """Walk forward over ``test_days``; every input is cut at the cutoff of the predicted day.
+
+    With a ``calibrator`` the P10/P90 of day D are re-calibrated from the model's own forecasts
+    of earlier test days (their actuals are public at D's cutoff); the raw model output is kept
+    as ``p10_model``/``p90_model``.
+    """
     preds: list[pd.DataFrame] = []
     daily: list[dict[str, Any]] = []
     fits: list[dict[str, Any]] = []
@@ -150,6 +157,11 @@ def run_backtest(
         fc["actual"] = data["y"].reindex(slots)
         fc["baseline_p50"] = same_slot_reference(history["y"], day, SKILL_BASELINE_LAG_DAYS)
         fc["delivery_date"] = day
+        fc["p10_model"], fc["p90_model"] = fc["p10"], fc["p90"]
+        if calibrator is not None and fc[["p10", "p90"]].notna().all().all() and preds:
+            past = pd.concat(preds)[["delivery_date", "actual", "p10_model", "p90_model"]]
+            past = past.rename(columns={"p10_model": "p10", "p90_model": "p90"})
+            fc = calibrator.adjust(fc, past, day)
         preds.append(fc)
         ok = fc[["actual", "p50", "baseline_p50"]].notna().all(axis=1)
         if not ok.any():
@@ -219,7 +231,8 @@ def log_to_mlflow(result: BacktestResult, test_days: list[date], cfg: BacktestCo
         return str(run.info.run_id)
 
 
-MODEL_NAMES = [*BASELINES, "lgbm_p50"]
+LGBM_MODELS = {"lgbm_p50": (0.5,), "lgbm_quantiles": (0.1, 0.5, 0.9)}
+MODEL_NAMES = [*BASELINES, *LGBM_MODELS]
 
 
 def feature_table(engine: Engine, first_day: date, last_day: date) -> pd.DataFrame:
@@ -239,16 +252,30 @@ def feature_table(engine: Engine, first_day: date, last_day: date) -> pd.DataFra
     return table
 
 
+def training_features(engine: Engine, data: pd.DataFrame, last_day: date) -> pd.DataFrame:
+    """Feature table from the first day with a full price lookback up to ``last_day``."""
+    from gridsense.features.build import LOOKBACK_DAYS
+
+    first = min(data["delivery_date"]) + timedelta(days=LOOKBACK_DAYS)
+    return feature_table(engine, first, last_day)
+
+
 def make_model(name: str, engine: Engine, data: pd.DataFrame, days: list[date]) -> BacktestModel:
     """Baseline adapter or LightGBM model (which needs the feature table)."""
     if name in BASELINES:
         return BaselineModel(name)
-    from gridsense.features.build import LOOKBACK_DAYS
     from gridsense.models.lgbm import LGBMQuantileModel
 
-    first = min(data["delivery_date"]) + timedelta(days=LOOKBACK_DAYS)
-    table = feature_table(engine, first, days[-1])
-    return LGBMQuantileModel(features=table, quantiles=(0.5,), name=name)
+    table = training_features(engine, data, days[-1])
+    return LGBMQuantileModel(features=table, quantiles=LGBM_MODELS[name], name=name)
+
+
+def calibrator_for(model: BacktestModel) -> RollingConformal | None:
+    """Rolling calibration for interval models (LightGBM with p10/p90), else None."""
+    from gridsense.models.lgbm import LGBMQuantileModel
+
+    is_interval = isinstance(model, LGBMQuantileModel) and {0.1, 0.9} <= set(model.quantiles)
+    return RollingConformal() if is_interval and settings.model.rolling_calibration else None
 
 
 def model_params(model: BacktestModel) -> tuple[dict[str, Any], str]:
@@ -268,6 +295,9 @@ def model_params(model: BacktestModel) -> tuple[dict[str, Any], str]:
             "validation_days": model.validation_days,
             "early_stopping_rounds": model.early_stopping_rounds,
             "refit_full_window": model.refit_full_window,
+            "conformal_calibration": model.conformal_calibration,
+            "rolling_calibration": calibrator_for(model) is not None,
+            "calibration_window_days": settings.model.calibration_window_days,
         }
     )
     return params, "model"
@@ -294,7 +324,7 @@ def main() -> None:
     for name in args.models:
         model = make_model(name, engine, data, days)
         t0 = time.monotonic()
-        result = run_backtest(model, data, days, cfg.retrain_every_days)
+        result = run_backtest(model, data, days, cfg.retrain_every_days, calibrator_for(model))
         result.params, result.kind = model_params(model)
         shown = {k: round(v, 3) for k, v in result.summary.items()}
         log.info("%s: %s (%.0f s)", name, shown, time.monotonic() - t0)
