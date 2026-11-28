@@ -159,6 +159,8 @@ class Settings(BaseSettings):
     alert_webhook_url: str = ""
     gridsense_api_url: str = ""
     gridsense_api_key: str = ""
+    # Root folder for raw responses and snapshots (data/raw/..., data/snapshots/...).
+    gridsense_data_dir: str = "data"
 
     # YAML configuration (Section 19)
     market: MarketConfig
