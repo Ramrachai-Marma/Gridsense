@@ -143,11 +143,8 @@ def renewable_share_schema() -> pa.DataFrameSchema:
             "share_pct": pa.Column(
                 float,
                 nullable=True,
-                checks=pa.Check(
-                    lambda s: s.isna() | s.between(0, 100),
-                    error="share_outside_0_100",
-                    raise_warning=True,
-                ),
+                # Can exceed 100 %: renewables may produce more than the load (exports).
+                checks=pa.Check(lambda s: s.isna() | (s >= 0), error="share_negative"),
             ),
         },
         checks=pa.Check(

@@ -36,7 +36,7 @@ down-docker:
 	docker compose down
 
 backfill:
-	@echo Not implemented yet - see Step 2.7
+	uv run python -u -m flows.backfill
 
 train:
 	@echo Not implemented yet - see Step 4.3
