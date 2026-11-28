@@ -2,6 +2,7 @@ market:
   bzn: DE-LU
   country: de
   timezone: Europe/Berlin
+  price_publication_local_time: "13:00"  # D-1, after the 12:00 SDAC gate closure
 forecast:
   cutoff_local_time: "10:00"
   horizon_days: 1

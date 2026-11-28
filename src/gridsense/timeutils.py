@@ -70,3 +70,12 @@ def forecast_cutoff(target_day: date) -> datetime:
         d_minus_1, settings.forecast.cutoff_local_time, tzinfo=local_tz()
     )
     return cutoff_local.astimezone(UTC)
+
+
+def price_available_at(delivery_day: date) -> datetime:
+    """When the day-ahead prices of ``delivery_day`` become known (UTC): D-1 after the auction."""
+    d_minus_1 = delivery_day - timedelta(days=1)
+    published = datetime.combine(
+        d_minus_1, settings.market.price_publication_local_time, tzinfo=local_tz()
+    )
+    return published.astimezone(UTC)

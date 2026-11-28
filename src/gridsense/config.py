@@ -31,6 +31,9 @@ class MarketConfig(BaseModel):
     bzn: str
     country: str
     timezone: str
+    # Day-ahead results for D are public on D-1 after the SDAC auction (gate closure 12:00 CET,
+    # results ~12:45); 13:00 is the conservative "known from" time used for leakage checks.
+    price_publication_local_time: time = time(13, 0)
 
 
 class ForecastConfig(BaseModel):

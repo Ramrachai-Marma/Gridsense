@@ -1,7 +1,7 @@
 # GridSense developer commands. Recipes are kept shell-neutral (work in sh and cmd).
 PYTHON_VERSION ?= 3.12
 
-.PHONY: setup lint test migrate up down status up-docker down-docker backfill eda train forecast serve dashboard
+.PHONY: setup lint test migrate up down status up-docker down-docker backfill eda backtest train forecast serve dashboard
 
 setup:
 	uv sync --python $(PYTHON_VERSION)
@@ -40,6 +40,9 @@ backfill:
 
 eda:  ## re-run the exploratory notebook against the local database (needs `make up`)
 	uv run --group notebook jupyter nbconvert --to notebook --execute --inplace notebooks/01_eda.ipynb
+
+backtest:  ## walk-forward backtest of the baselines, logged to MLflow (needs `make up`)
+	uv run python -m gridsense.evaluation.backtest
 
 train:
 	@echo Not implemented yet - see Step 4.3

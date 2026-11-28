@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, timedelta
+from functools import lru_cache
 
 import numpy as np
 import pandas as pd
@@ -27,14 +28,16 @@ from gridsense.validation.schemas import TS_UNIT
 RESIDUAL_WINDOW_DAYS = 28
 
 
+@lru_cache(maxsize=8192)
 def day_index(day: date) -> pd.DatetimeIndex:
-    """UTC slot starts of a local day (92/96/100 slots)."""
+    """UTC slot starts of a local day (92/96/100 slots); cached, treat as read-only."""
     return pd.DatetimeIndex(slots_for_local_day(day)).as_unit(TS_UNIT)
 
 
-def _wall_clock(index: pd.DatetimeIndex) -> pd.Index:
-    """Local 'HH:MM' label of each slot."""
-    labels: pd.Index = pd.Index(index.tz_convert(local_tz()).strftime("%H:%M"))
+@lru_cache(maxsize=8192)
+def _wall_clock(day: date) -> pd.Index:
+    """Local 'HH:MM' label of each slot of ``day``."""
+    labels: pd.Index = pd.Index(day_index(day).tz_convert(local_tz()).strftime("%H:%M"))
     return labels
 
 
@@ -46,10 +49,10 @@ def known_at_cutoff(prices: pd.Series, target_day: date) -> pd.Series:
 def same_slot_reference(prices: pd.Series, target_day: date, lag_days: int) -> pd.Series:
     """Price at the same local time ``lag_days`` before, indexed by the target day's UTC slots."""
     target = day_index(target_day)
-    ref_index = day_index(target_day - timedelta(days=lag_days))
-    ref = pd.Series(prices.reindex(ref_index).to_numpy(), index=_wall_clock(ref_index))
+    ref_day = target_day - timedelta(days=lag_days)
+    ref = pd.Series(prices.reindex(day_index(ref_day)).to_numpy(), index=_wall_clock(ref_day))
     ref = ref[~ref.index.duplicated(keep="first")]  # 100-slot day: first 02:xx
-    keys = _wall_clock(target)
+    keys = _wall_clock(target_day)
     values = np.array(ref.reindex(keys), dtype=float)  # writable copy
     absent = ~keys.isin(ref.index)  # 92-slot reference day has no 02:xx
     if absent.any():
