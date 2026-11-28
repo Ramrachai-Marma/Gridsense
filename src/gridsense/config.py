@@ -21,7 +21,8 @@ from pydantic_settings import (
     SettingsConfigDict,
 )
 
-DEFAULT_CONFIG_DIR = Path(__file__).resolve().parents[2] / "configs"
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_CONFIG_DIR = PROJECT_ROOT / "configs"
 
 
 class MarketConfig(BaseModel):
@@ -169,7 +170,8 @@ class Settings(BaseSettings):
     """All GridSense settings. Secrets come only from environment variables."""
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        # Project-root .env (works from notebooks/ too); a .env in the cwd wins.
+        env_file=(PROJECT_ROOT / ".env", ".env"),
         env_file_encoding="utf-8",
         env_nested_delimiter="__",
         extra="ignore",

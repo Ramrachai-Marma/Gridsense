@@ -28,7 +28,28 @@ dashboard that only calls the API) -> operations (monitoring, drift, retraining,
 - Raw responses are cached on disk and every HTTP call is logged with its license.
 
 ## EDA findings (Phase 3, max 5 bullets)
-_To be written in Step 3.1._
+Source: `notebooks/01_eda.ipynb`, DE-LU 2022-01-01 to 2026-11-28 (172,041 slots).
+
+1. **Strong daily and weekly shape.** Over the last year prices form a "duck curve": a morning
+   peak around 07:00-08:00, the cheapest slots at 13:00-14:00 (solar) and the dearest at
+   19:00-20:00. Weekends are about 40 EUR/MWh cheaper than mid-week (Sun 94 vs. Tue 137), so
+   slot, weekday and holiday features matter, and a 7-day seasonal baseline is a fair benchmark.
+2. **Negative prices are now normal.** They grew from 276 slots in 2022 to 2,299 in 2025; about
+   80 % fall between 10:00 and 17:00 in April-August. The model must predict below zero without
+   clipping, and MAPE cannot be used.
+3. **Residual load explains the price best.** Price correlates with residual load at 0.61-0.87
+   per year (merit order): near zero below about 5 GW, then rising steadily. The P10-P90 spread
+   widens at high residual load, so intervals must be conditional, not constant.
+4. **Solar has replaced wind as the main price driver.** The correlation of price with solar went
+   from -0.07 (2022) to about -0.5 (2025-2026) while wind weakened from -0.57 to -0.22. Above
+   about 45 GW of wind or solar the median price is near zero. Provider forecasts of wind, solar
+   and load (or weather proxies) are therefore the key exogenous features.
+5. **The 15-minute switch on 2025-10-01 changed the series.** Before it, the price is constant
+   within each hour (up-sampled); since then it varies inside the hour (std about 10 EUR/MWh) and
+   the mean slot-to-slot change grew from 3.5 to 8.6 EUR/MWh. Hourly-history lags carry no
+   intra-hour signal, so `is_upsampled_history` is a feature and the post-switch period should be
+   evaluated separately. Prices are also regime-dependent (mean 235 EUR/MWh in 2022 vs. 79-124
+   since), which favours lag-based features and a rolling training window.
 
 ## Models
 Baselines first (naive-1d, seasonal-naive-7d). Main model: one global LightGBM per quantile

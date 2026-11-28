@@ -42,6 +42,11 @@ dev = [
     "types-pyyaml==6.0.12.20261122",
     "pandas-stubs==3.1.0.261029",
 ]
+notebook = [
+    "ipykernel==7.4.0",
+    "matplotlib==3.11.2",
+    "nbconvert==7.17.2",
+]
 
 [build-system]
 requires = ["hatchling"]
