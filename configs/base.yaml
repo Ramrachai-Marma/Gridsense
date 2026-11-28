@@ -11,6 +11,10 @@ ingestion:
   max_calls_per_minute: 2
   backfill_start: "2022-01-01"
   reingest_days: 7
+validation:
+  price_review_min: -500
+  price_review_max: 4000
+  resolution_change_date: "2025-10-01"
 weather:
   locations:
     hamburg: {lat: 53.55, lon: 9.99, weight: 1}

@@ -5,8 +5,11 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from functools import lru_cache
+from typing import Any, cast
 
-from sqlalchemy import Engine, create_engine
+import pandas as pd
+from sqlalchemy import Engine, MetaData, Table, create_engine
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, sessionmaker
 
 from gridsense.config import settings
@@ -38,3 +41,43 @@ def session_scope(engine: Engine | None = None) -> Iterator[Session]:
         raise
     finally:
         session.close()
+
+
+def _records(df: pd.DataFrame) -> list[dict[str, Any]]:
+    """DataFrame rows as dicts with NaN/NaT turned into None (SQL NULL)."""
+    clean = df.astype(object).where(df.notna(), None)
+    return cast(list[dict[str, Any]], clean.to_dict(orient="records"))
+
+
+def upsert(
+    engine: Engine,
+    table_name: str,
+    df: pd.DataFrame,
+    key_columns: list[str] | None = None,
+    constraint: str | None = None,
+    chunk_size: int = 5000,
+) -> int:
+    """Insert rows, updating non-key columns when the key already exists (idempotent).
+
+    Pass the conflict target as ``key_columns`` (primary key) or ``constraint`` (named unique
+    constraint). Returns the number of rows sent.
+    """
+    if df.empty:
+        return 0
+    if (key_columns is None) == (constraint is None):
+        raise ValueError("give exactly one of key_columns or constraint")
+    table = Table(table_name, MetaData(), autoload_with=engine)
+    keys = set(key_columns or [])
+    rows = _records(df)
+    with engine.begin() as conn:
+        for i in range(0, len(rows), chunk_size):
+            stmt = pg_insert(table).values(rows[i : i + chunk_size])
+            update_cols = {
+                c: stmt.excluded[c] for c in df.columns if c not in keys and c != "created_at"
+            }
+            if constraint:
+                stmt = stmt.on_conflict_do_update(constraint=constraint, set_=update_cols)
+            else:
+                stmt = stmt.on_conflict_do_update(index_elements=key_columns, set_=update_cols)
+            conn.execute(stmt)
+    return len(rows)

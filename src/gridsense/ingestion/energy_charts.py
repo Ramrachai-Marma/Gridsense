@@ -17,7 +17,9 @@ import pandas as pd
 from sqlalchemy import Engine
 
 from gridsense.config import settings
+from gridsense.db import upsert
 from gridsense.ingestion.base import ApiClient
+from gridsense.validation.schemas import TS_UNIT, validate_prices
 
 SOURCE = "energy_charts"
 PRICE_SERIES = "day_ahead_price"
@@ -47,7 +49,7 @@ def parse_v2_records(body: dict[str, Any]) -> pd.DataFrame:
             row[sid] = values.get(sid)
         rows.append(row)
     frame = pd.DataFrame(rows, columns=["timestamp", *series_ids])
-    frame["ts_utc"] = pd.to_datetime(frame.pop("timestamp"), utc=True)
+    frame["ts_utc"] = pd.to_datetime(frame.pop("timestamp"), utc=True).dt.as_unit(TS_UNIT)
     for sid in series_ids:
         frame[sid] = pd.to_numeric(frame[sid], errors="coerce").astype("float64")
     return frame[["ts_utc", *series_ids]]
@@ -115,3 +117,43 @@ class EnergyChartsClient:
         params = {"bzn": bzn or settings.market.bzn, "start": _param(start), "end": _param(end)}
         resp = self.api.get("/v2/price", params, refresh=refresh)
         return parse_price(resp.data)
+
+
+# ------------------------------------------------------------------ prices -> database
+def upsample_hourly(df: pd.DataFrame) -> pd.DataFrame:
+    """Split each 60-minute price into four equal 15-minute slots (spec Section 6.4).
+
+    Up-sampled rows keep ``resolution_min = 60`` (the original product) and get
+    ``is_upsampled = True``; 15-minute rows get ``is_upsampled = False``.
+    """
+    quarter = df[df["resolution_min"] == 15].assign(is_upsampled=False)
+    hourly = df[df["resolution_min"] == 60]
+    parts = [quarter]
+    for k in range(4):
+        shifted = hourly.assign(
+            ts_utc=hourly["ts_utc"] + pd.Timedelta(minutes=15 * k), is_upsampled=True
+        )
+        parts.append(shifted)
+    out = pd.concat(parts, ignore_index=True)
+    other = set(df["resolution_min"]) - {15, 60}
+    if other:
+        raise ValueError(f"unsupported price resolution(s): {sorted(other)}")
+    return out.sort_values("ts_utc").reset_index(drop=True)
+
+
+def store_prices(engine: Engine, df: pd.DataFrame) -> int:
+    """Up-sample, validate and upsert price rows; safe to run repeatedly (no duplicates)."""
+    rows = validate_prices(upsample_hourly(df))
+    rows = rows.assign(ingested_at=pd.Timestamp.now(tz="UTC"))
+    return upsert(engine, "prices", rows, key_columns=["ts_utc", "bzn"])
+
+
+def load_prices(
+    client: EnergyChartsClient,
+    engine: Engine,
+    start: date,
+    end: date,
+    refresh: bool = False,
+) -> int:
+    """Fetch prices for local dates ``start``..``end`` and store them."""
+    return store_prices(engine, client.fetch_price(start, end, refresh=refresh))

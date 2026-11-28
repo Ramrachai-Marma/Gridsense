@@ -49,6 +49,14 @@ class IngestionConfig(BaseModel):
     reingest_days: int
 
 
+class ValidationConfig(BaseModel):
+    """Data validation rules (spec Section 6.4)."""
+
+    price_review_min: float
+    price_review_max: float
+    resolution_change_date: date
+
+
 class Location(BaseModel):
     """A weather location and its weight in the national average."""
 
@@ -166,6 +174,7 @@ class Settings(BaseSettings):
     market: MarketConfig
     forecast: ForecastConfig
     ingestion: IngestionConfig
+    validation: ValidationConfig
     weather: WeatherConfig
     backtest: BacktestConfig
     promotion: PromotionConfig
