@@ -43,6 +43,9 @@ weather:
     cologne: {lat: 50.94, lon: 6.96, weight: 1}
     munich: {lat: 48.14, lon: 11.58, weight: 1}
     freiburg: {lat: 47.99, lon: 7.84, weight: 1}
+schedules:
+  # Local Europe/Berlin times (spec Section 14).
+  ingest_forecasts: "09:30"
 backtest:
   min_train_days: 365
   test_days: 180

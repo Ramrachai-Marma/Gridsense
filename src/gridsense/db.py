@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from functools import lru_cache
 from typing import Any, cast
 
 import pandas as pd
-from sqlalchemy import Engine, MetaData, Table, create_engine
+from sqlalchemy import Engine, MetaData, Table, create_engine, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -84,3 +86,36 @@ def upsert(
                 stmt = stmt.on_conflict_do_update(index_elements=key_columns, set_=update_cols)
             conn.execute(stmt)
     return len(rows)
+
+
+@contextmanager
+def pipeline_run(engine: Engine, flow_name: str) -> Iterator[dict[str, Any]]:
+    """Record one ``pipeline_runs`` row for a flow run (spec Section 14).
+
+    Yields a ``details`` dict the flow can fill; the row is written when the block ends,
+    with status 'success', or 'failed' plus the error if an exception escapes.
+    """
+    started = datetime.now(UTC)
+    details: dict[str, Any] = {}
+    status = "success"
+    try:
+        yield details
+    except BaseException as exc:
+        status = "failed"
+        details["error"] = f"{type(exc).__name__}: {exc}"
+        raise
+    finally:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO pipeline_runs (flow_name, started_at, finished_at, status, "
+                    "details) VALUES (:f, :s, :e, :st, CAST(:d AS JSONB))"
+                ),
+                {
+                    "f": flow_name,
+                    "s": started,
+                    "e": datetime.now(UTC),
+                    "st": status,
+                    "d": json.dumps(details, default=str),
+                },
+            )

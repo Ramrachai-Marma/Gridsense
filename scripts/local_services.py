@@ -29,6 +29,8 @@ PG_USER = os.environ.get("POSTGRES_USER", "gridsense")
 PG_PASSWORD = os.environ.get("POSTGRES_PASSWORD", "gridsense")
 MLFLOW_PORT = int(os.environ.get("MLFLOW_PORT", "5000"))
 IS_WINDOWS = os.name == "nt"
+# Never open console windows (the daily job runs without a console).
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 def home() -> Path:
@@ -67,7 +69,7 @@ def ensure_postgres_binaries() -> None:
 
 def run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
     """Run a command and return its result (text mode)."""
-    return subprocess.run(cmd, text=True, capture_output=True, **kwargs)  # type: ignore[call-overload,no-any-return]
+    return subprocess.run(cmd, text=True, capture_output=True, creationflags=NO_WINDOW, **kwargs)  # type: ignore[call-overload,no-any-return]
 
 
 def pg_env() -> dict[str, str]:
@@ -122,6 +124,7 @@ def postgres_up() -> None:
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
+            creationflags=NO_WINDOW,
         )
         if code != 0:
             raise SystemExit(f"PostgreSQL failed to start, see {log}")

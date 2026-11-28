@@ -81,6 +81,12 @@ class WeatherConfig(BaseModel):
     locations: dict[str, Location]
 
 
+class SchedulesConfig(BaseModel):
+    """Local (Europe/Berlin) run times of the scheduled flows."""
+
+    ingest_forecasts: time
+
+
 class BacktestConfig(BaseModel):
     """Walk-forward backtest settings."""
 
@@ -186,6 +192,7 @@ class Settings(BaseSettings):
     ingestion: IngestionConfig
     validation: ValidationConfig
     weather: WeatherConfig
+    schedules: SchedulesConfig
     backtest: BacktestConfig
     promotion: PromotionConfig
     monitoring: MonitoringConfig
