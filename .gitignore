@@ -1,8 +1,12 @@
 # Secrets
 .env
 
-# Data and experiment artifacts
-data/
+# Data and experiment artifacts (DVC pointer files for snapshots are tracked)
+data/*
+!data/snapshots/
+data/snapshots/*
+!data/snapshots/*.dvc
+!data/snapshots/.gitignore
 mlruns/
 mlartifacts/
 
