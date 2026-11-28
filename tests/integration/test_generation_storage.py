@@ -50,7 +50,7 @@ def store_all(engine: Engine) -> None:
         fc = parse_power_forecast(load(f"public_power_forecast_{name}_day-ahead_{WEEK}.json"))
         store_generation_forecast(engine, fc)
     ren = parse_ren_share_forecast_v1(
-        load("ren_share_forecast_v1_de_2026-11-28.json"), datetime(2026, 11, 28, tzinfo=UTC)
+        load("ren_share_forecast_v1_de_2026-11-28.json"), datetime(2026, 11, 27, 9, tzinfo=UTC)
     )
     store_renewable_share(engine, ren)
 
@@ -107,6 +107,7 @@ def test_client_load_functions(tmp_path: Path, migrated_engine: Engine) -> None:
         tmp_path,
         http=httpx.Client(transport=httpx.MockTransport(handler)),
         limiter=RateLimiter(100, sleep=lambda s: None),
+        clock=lambda: datetime(2026, 11, 19, 22, tzinfo=UTC),  # before every mocked slot
     )
     client = EnergyChartsClient(api)
     clear(migrated_engine)
@@ -148,7 +149,7 @@ def test_new_issue_is_kept_next_to_old(migrated_engine: Engine) -> None:
     clear(migrated_engine)
     body = load(f"public_power_forecast_load_day-ahead_{WEEK}.json")
     store_generation_forecast(migrated_engine, parse_power_forecast(body))
-    live = parse_power_forecast(body, issue_time_utc=datetime(2026, 11, 27, 8, tzinfo=UTC))
+    live = parse_power_forecast(body, issue_time_utc=datetime(2026, 11, 19, 8, tzinfo=UTC))
     store_generation_forecast(migrated_engine, live)
     with migrated_engine.connect() as c:
         issues = c.execute(

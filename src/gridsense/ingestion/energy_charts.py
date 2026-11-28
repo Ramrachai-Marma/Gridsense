@@ -21,6 +21,7 @@ from gridsense.db import upsert
 from gridsense.ingestion.base import ApiClient
 from gridsense.validation.schemas import (
     TS_UNIT,
+    drop_past_slots,
     generation_actual_schema,
     generation_forecast_schema,
     renewable_share_schema,
@@ -311,14 +312,14 @@ def store_generation_actual(engine: Engine, df: pd.DataFrame) -> int:
 
 def store_generation_forecast(engine: Engine, df: pd.DataFrame) -> int:
     """Validate and upsert ``generation_forecast`` rows (every issue is kept)."""
-    rows = generation_forecast_schema().validate(df, lazy=True)
+    rows = generation_forecast_schema().validate(drop_past_slots(df), lazy=True)
     keys = ["issue_time_utc", "ts_utc", "production_type"]
     return upsert(engine, "generation_forecast", rows, key_columns=keys)
 
 
 def store_renewable_share(engine: Engine, df: pd.DataFrame) -> int:
     """Validate and upsert ``renewable_share`` rows (actuals and provider forecasts)."""
-    rows = renewable_share_schema().validate(df, lazy=True)
+    rows = renewable_share_schema().validate(drop_past_slots(df), lazy=True)
     return upsert(engine, "renewable_share", rows, constraint="renewable_share_key")
 
 

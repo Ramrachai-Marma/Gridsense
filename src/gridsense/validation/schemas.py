@@ -75,6 +75,24 @@ def validate_prices(df: pd.DataFrame) -> pd.DataFrame:
     return validated
 
 
+def _issue_before_valid(df: pd.DataFrame) -> pd.Series:
+    """A forecast must be issued before the slot it forecasts (NULL issue = actual)."""
+    ok: pd.Series = df["issue_time_utc"].isna() | (df["issue_time_utc"] < df["ts_utc"])
+    return ok
+
+
+def drop_past_slots(df: pd.DataFrame) -> pd.DataFrame:
+    """Remove forecast rows for slots that had already started at issue time.
+
+    Live snapshots return the whole current day, including slots before the fetch; those are
+    nowcasts/observations, not forecasts, and are not stored.
+    """
+    return df.loc[_issue_before_valid(df)].reset_index(drop=True)
+
+
+ISSUE_BEFORE_VALID = pa.Check(_issue_before_valid, error="issue_time_utc must precede ts_utc")
+
+
 def _utc_ts(nullable: bool = False) -> pa.Column:
     """Column of tz-aware UTC timestamps."""
     return pa.Column(pd.DatetimeTZDtype(unit=TS_UNIT, tz="UTC"), nullable=nullable)
@@ -105,6 +123,7 @@ def generation_forecast_schema() -> pa.DataFrameSchema:
             "mw": pa.Column(float, nullable=False),
             "source": pa.Column(str),
         },
+        checks=ISSUE_BEFORE_VALID,
         unique=["issue_time_utc", "ts_utc", "production_type"],
         strict=True,
         name="generation_forecast",
@@ -121,6 +140,7 @@ def weather_forecast_schema() -> pa.DataFrameSchema:
             "variable": pa.Column(str),
             "value": pa.Column(float, nullable=False),
         },
+        checks=ISSUE_BEFORE_VALID,
         unique=["issue_time_utc", "ts_utc", "location", "variable"],
         strict=True,
         name="weather_forecast",
@@ -147,10 +167,13 @@ def renewable_share_schema() -> pa.DataFrameSchema:
                 checks=pa.Check(lambda s: s.isna() | (s >= 0), error="share_negative"),
             ),
         },
-        checks=pa.Check(
-            _issue_time_matches_kind,
-            error="issue_time_utc must be NULL exactly for kind='actual'",
-        ),
+        checks=[
+            pa.Check(
+                _issue_time_matches_kind,
+                error="issue_time_utc must be NULL exactly for kind='actual'",
+            ),
+            ISSUE_BEFORE_VALID,
+        ],
         unique=["ts_utc", "kind", "issue_time_utc"],
         strict=True,
         name="renewable_share",

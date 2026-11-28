@@ -20,6 +20,7 @@ from gridsense.ingestion.energy_charts import (
 )
 from gridsense.timeutils import forecast_cutoff, local_day_of
 from gridsense.validation.schemas import (
+    drop_past_slots,
     generation_actual_schema,
     generation_forecast_schema,
     renewable_share_schema,
@@ -126,7 +127,10 @@ def test_ren_share_forecast_v1() -> None:
     assert (df["issue_time_utc"] == fetched).all()
     assert df["ts_utc"].iloc[0] == datetime(2026, 11, 27, 23, tzinfo=UTC)
     assert df["share_pct"].iloc[0] == pytest.approx(44.5)
-    renewable_share_schema().validate(df)
+    # A fetch shortly after local midnight: the 6 slots up to 00:15 UTC are already past.
+    kept = drop_past_slots(df)
+    assert len(kept) == 90 and (kept["ts_utc"] > fetched).all()
+    renewable_share_schema().validate(kept)
     assert df["ts_utc"].map(lambda t: local_day_of(t.to_pydatetime())).eq(date(2026, 11, 28)).all()
 
 

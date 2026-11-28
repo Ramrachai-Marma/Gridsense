@@ -11,6 +11,7 @@ from sqlalchemy import Engine, text
 
 from gridsense.config import settings
 from gridsense.ingestion.weather import history_issue_time, parse_minutely, store_weather
+from gridsense.validation.schemas import drop_past_slots
 
 FIX = Path(__file__).resolve().parents[1] / "fixtures" / "open_meteo"
 LOCS = list(settings.weather.locations)
@@ -43,7 +44,8 @@ def test_store_twice_no_duplicates(migrated_engine: Engine) -> None:
     store_weather(migrated_engine, live)
     store_weather(migrated_engine, hist)
     n = count(migrated_engine)
-    assert n == len(live) + len(hist)
+    assert n == len(drop_past_slots(live)) + len(hist)  # slots before the 08:30 fetch dropped
+    assert n < len(live) + len(hist)
     store_weather(migrated_engine, live)
     store_weather(migrated_engine, hist)
     assert count(migrated_engine) == n

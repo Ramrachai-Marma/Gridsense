@@ -20,7 +20,7 @@ from gridsense.ingestion.weather import (
     parse_minutely,
 )
 from gridsense.timeutils import forecast_cutoff, local_day_of, slots_for_local_day
-from gridsense.validation.schemas import weather_forecast_schema
+from gridsense.validation.schemas import drop_past_slots, weather_forecast_schema
 
 FIX = Path(__file__).resolve().parents[1] / "fixtures" / "open_meteo"
 LIVE = "live_2026-11-28_2026-11-29.json"
@@ -133,7 +133,7 @@ def test_client_live_and_history(tmp_path: Path) -> None:
     assert req.url.params["latitude"].count(",") == 5
     assert req.url.params["timezone"] == "UTC"
     assert live["issue_time_utc"].nunique() == 1
-    weather_forecast_schema().validate(live)
+    weather_forecast_schema().validate(drop_past_slots(live))
 
     hist = client.fetch_history(date(2026, 11, 20), date(2026, 11, 21))
     req = seen[-1]

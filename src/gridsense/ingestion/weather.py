@@ -25,7 +25,7 @@ from sqlalchemy import Engine
 from gridsense.config import Location, settings
 from gridsense.db import upsert
 from gridsense.ingestion.base import ApiClient
-from gridsense.validation.schemas import TS_UNIT, weather_forecast_schema
+from gridsense.validation.schemas import TS_UNIT, drop_past_slots, weather_forecast_schema
 
 SOURCE = "open_meteo"
 ATTRIBUTION = "Weather data by Open-Meteo.com (CC BY 4.0)"
@@ -167,7 +167,7 @@ class OpenMeteoClient:
 
 def store_weather(engine: Engine, df: pd.DataFrame) -> int:
     """Validate and upsert ``weather_forecast`` rows."""
-    rows = weather_forecast_schema().validate(df, lazy=True)
+    rows = weather_forecast_schema().validate(drop_past_slots(df), lazy=True)
     keys = ["issue_time_utc", "ts_utc", "location", "variable"]
     return upsert(engine, "weather_forecast", rows, key_columns=keys)
 

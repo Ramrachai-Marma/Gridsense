@@ -141,8 +141,10 @@ class ApiClient:
         limiter: RateLimiter | None = None,
         timeout: float = 60.0,
         default_license: str | None = None,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self.source = source
+        self._clock = clock
         self.default_license = default_license
         self.base_url = base_url.rstrip("/")
         self.data_dir = Path(data_dir)
@@ -229,7 +231,7 @@ class ApiClient:
         self, endpoint: str, params: JsonParams
     ) -> tuple[Any, Path, str | None, datetime]:
         self.limiter.acquire(endpoint)
-        fetched_at = datetime.now(UTC)
+        fetched_at = self._clock()
         url = f"{self.base_url}/{endpoint.lstrip('/')}"
         try:
             resp = self.http.get(url, params=dict(params))
