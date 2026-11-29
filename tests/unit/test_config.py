@@ -65,3 +65,21 @@ def test_missing_env_file_is_empty(tmp_path: Path) -> None:
     """An unknown environment name falls back to base.yaml only."""
     merged = load_yaml_config(DEFAULT_CONFIG_DIR, "does-not-exist")
     assert merged["market"]["bzn"] == "DE-LU"
+
+
+@pytest.mark.parametrize(
+    ("given", "expected"),
+    [
+        ("postgresql://u:p@h/db?sslmode=require", "postgresql+psycopg://u:p@h/db?sslmode=require"),
+        ("postgres://u:p@h/db", "postgresql+psycopg://u:p@h/db"),
+        ("postgresql+psycopg://u:p@h/db", "postgresql+psycopg://u:p@h/db"),
+        ("", ""),
+    ],
+)
+def test_database_url_uses_psycopg3(
+    monkeypatch: pytest.MonkeyPatch, given: str, expected: str
+) -> None:
+    from gridsense.config import Settings
+
+    monkeypatch.setenv("DATABASE_URL", given)
+    assert Settings().database_url == expected  # type: ignore[call-arg]

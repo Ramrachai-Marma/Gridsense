@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 from pydantic.fields import FieldInfo
 from pydantic_settings import (
     BaseSettings,
@@ -244,6 +244,19 @@ class Settings(BaseSettings):
     promotion: PromotionConfig
     monitoring: MonitoringConfig
     decision: DecisionConfig
+
+    @field_validator("database_url")
+    @classmethod
+    def _psycopg3_driver(cls, url: str) -> str:
+        """Use the installed psycopg 3 driver for plain ``postgresql://`` URLs.
+
+        Hosted Postgres (Neon, Render) hands out ``postgresql://...``; SQLAlchemy would then
+        look for psycopg2, which is not installed (decision #53).
+        """
+        for prefix in ("postgresql://", "postgres://"):
+            if url.startswith(prefix):
+                return "postgresql+psycopg://" + url[len(prefix) :]
+        return url
 
     @classmethod
     def settings_customise_sources(

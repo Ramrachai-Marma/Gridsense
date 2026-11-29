@@ -37,4 +37,13 @@ jobs:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/setup
       - name: Run forecast_daily
-        run: uv run --no-sync python -m flows.forecast ${{ inputs.force && '--force' || '' }}
+        run: |
+          set -o pipefail
+          uv run --no-sync python -m flows.forecast ${{ inputs.force && '--force' || '' }} 2>&1 | tee job.log
+
+      - name: Report the error as an annotation
+        if: failure()
+        run: |
+          # last log lines as an annotation: readable on the run page without downloading logs
+          msg=$(grep -v ' | INFO ' job.log | tail -n 25 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+          echo "::error title=forecast_daily failed::$msg"
