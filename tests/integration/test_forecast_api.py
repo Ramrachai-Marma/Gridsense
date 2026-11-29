@@ -33,15 +33,23 @@ class Constant:
 
 @pytest.fixture
 def engine(migrated_engine: Engine) -> Iterator[Engine]:
+    tables = "TRUNCATE predictions, prices, renewable_share"
     with migrated_engine.begin() as conn:
-        conn.execute(text("TRUNCATE predictions"))
+        conn.execute(text(tables))
     yield migrated_engine
+    with migrated_engine.begin() as conn:  # leave the shared test database as found
+        conn.execute(text(tables))
+
+
+class NoRegistry:
+    def champion(self, target: str) -> None:
+        return None
 
 
 @pytest.fixture
 def client(engine: Engine) -> Iterator[TestClient]:
     app.dependency_overrides[deps.get_store] = lambda: deps.Store(engine)
-    app.dependency_overrides[deps.get_champion] = lambda: lambda target: None
+    app.dependency_overrides[deps.get_registry] = lambda: NoRegistry()
     with TestClient(app) as c:
         yield c
     app.dependency_overrides.clear()
@@ -98,3 +106,31 @@ def test_api_serves_latest_issue(engine: Engine, client: TestClient) -> None:
     assert ren.status_code == 404
     health = client.get("/api/v1/health")
     assert health.status_code == 200 and health.json()["database"] == "ok"
+
+
+def test_store_reads_recommend_inputs(engine: Engine) -> None:
+    """Latest issue per slot, published prices and the provider share come from PostgreSQL."""
+    store = deps.Store(engine)
+    slots = pd.date_range("2026-11-30T23:00Z", periods=4, freq="15min")
+    cutoff = forecast_cutoff(DAY)
+    write_predictions(engine, pd.DataFrame({"p10": 1.0, "p50": 2.0, "p90": 3.0}, index=slots),
+                      "price", "gridsense-price:1", cutoff - timedelta(days=1), "a")  # fmt: skip
+    write_predictions(engine, pd.DataFrame({"p10": 5.0, "p50": 6.0, "p90": 7.0}, index=slots[:2]),
+                      "price", "gridsense-price:2", cutoff, "b")  # fmt: skip
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO prices (ts_utc, bzn, price_eur_mwh, resolution_min, source, "
+                          "ingested_at) "
+                          "VALUES (:ts, 'DE-LU', 99.0, 15, 'test', now())"),
+                     {"ts": slots[0].to_pydatetime()})  # fmt: skip
+        conn.execute(text("INSERT INTO renewable_share (ts_utc, kind, issue_time_utc, share_pct) "
+                          "VALUES (:ts, 'provider_forecast', :issue, 61.5)"),
+                     {"ts": slots[3].to_pydatetime(), "issue": cutoff})  # fmt: skip
+    first, end = slots[0].to_pydatetime(), (slots[-1] + timedelta(minutes=15)).to_pydatetime()
+    fc = store.forecast_range("price", first, end)
+    assert fc["p50"].tolist() == [6.0, 6.0, 2.0, 2.0]
+    assert fc["model_version"].tolist()[1:3] == ["gridsense-price:2", "gridsense-price:1"]
+    assert store.published_prices(first, end).tolist() == [99.0]
+    assert store.provider_renewable_share(first, end).tolist() == [61.5]
+    assert store.evaluation_daily("price", DAY).empty
+    assert store.latest_slot("price") == slots[-1]
+    assert store.latest_slot("ren_share") is None

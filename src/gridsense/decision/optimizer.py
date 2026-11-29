@@ -114,11 +114,14 @@ def recommend(
     request: LoadRequest,
     prices: pd.DataFrame,
     renewable_share: pd.Series | None = None,
+    latest_available: pd.Timestamp | None = None,
 ) -> Recommendation:
     """Best start for ``request``.
 
     ``prices``: index = slot start (UTC), columns ``p50`` and optionally ``p10``/``p90``
     (EUR/MWh). ``renewable_share``: slot -> share in % (needed unless ``weight_cost == 1``).
+    ``latest_available``: last slot with a forecast anywhere (for the error message), if the
+    caller passes only the window.
     """
     n = request.n_slots
     slots = candidate_slots(request)
@@ -135,7 +138,12 @@ def recommend(
     missing = window[quantile].isna()
     if missing.any():
         known = prices.index[prices[quantile].notna()]
-        latest = known.max().tz_convert(local_tz()).isoformat() if len(known) else "none"
+        candidates = [t for t in (known.max() if len(known) else None, latest_available) if t]
+        latest = (
+            max(pd.Timestamp(t) for t in candidates).tz_convert(local_tz()).isoformat()
+            if candidates
+            else "none (no forecast stored yet)"
+        )
         raise OptimizerError(
             f"no price forecast for {int(missing.sum())} slot(s) of the window, first "
             f"{slots[missing.to_numpy()][0].tz_convert(local_tz()).isoformat()}; "

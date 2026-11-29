@@ -7,18 +7,32 @@ open http://localhost:8000/docs
 from __future__ import annotations
 
 import math
-from datetime import UTC, date, datetime
-from typing import Annotated
+from datetime import UTC, date, datetime, timedelta
+from typing import Annotated, Any, Literal
 
 import pandas as pd
-from fastapi import APIRouter, FastAPI, HTTPException, Query
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query
 from fastapi.responses import JSONResponse
 
-from gridsense.api.deps import ChampionDep, StoreDep
-from gridsense.api.schemas import UNITS, ErrorMessage, Forecast, Health, Slot, Target
+from gridsense.api.deps import RegistryDep, Store, StoreDep, require_api_key
+from gridsense.api.schemas import (
+    UNITS,
+    DailyMetric,
+    DailyMetrics,
+    ErrorMessage,
+    Forecast,
+    Health,
+    ModelInfo,
+    RecommendResponse,
+    Slot,
+    Target,
+)
 from gridsense.config import settings
+from gridsense.decision.optimizer import LoadRequest, OptimizerError, recommend
 from gridsense.models.forecast import tomorrow
 from gridsense.timeutils import local_tz
+
+PUBLISHED = "published day-ahead prices"
 
 app = FastAPI(
     title="GridSense API",
@@ -30,18 +44,20 @@ app = FastAPI(
 router = APIRouter(prefix="/api/v1")
 
 
-def _num(value: float | None) -> float | None:
-    return None if value is None or math.isnan(value) else round(float(value), 3)
+def _num(value: float | None, digits: int = 3) -> float | None:
+    if value is None or (isinstance(value, float) and math.isnan(value)):
+        return None
+    return round(float(value), digits)
 
 
 @router.get("/health", response_model=Health, responses={503: {"model": Health}})
-def health(store: StoreDep, champion: ChampionDep) -> Health | JSONResponse:
+def health(store: StoreDep, registry: RegistryDep) -> Health | JSONResponse:
     """Liveness + database check + champion model versions."""
     db_ok = store.ping()
     body = Health(
         status="ok" if db_ok else "degraded",
         database="ok" if db_ok else "unreachable",
-        champion={t.value: champion(t.value) for t in Target},
+        champion={t.value: registry.champion(t.value) for t in Target},
         time=datetime.now(UTC).astimezone(local_tz()),
     )
     if not db_ok:
@@ -79,6 +95,108 @@ def forecast(
         issue_time=issue.tz_convert(tz).to_pydatetime(),
         slots=slots,
     )
+
+
+def window_inputs(store: Store, req: LoadRequest) -> tuple[pd.DataFrame, pd.Series, pd.Series]:
+    """Prices, renewable share and model versions for every slot the load could use.
+
+    Published auction prices are certain, so they are used as p10 = p50 = p90. All other
+    slots come from the latest stored forecast. The renewable share is the GridSense forecast,
+    with gaps filled from Energy-Charts' provider forecast.
+    """
+    first = pd.Timestamp(req.earliest_start).tz_convert("UTC").floor("15min").to_pydatetime()
+    end = pd.Timestamp(req.latest_end).tz_convert("UTC").to_pydatetime()
+    fc = store.forecast_range(Target.price.value, first, end)
+    known = store.published_prices(first, end)
+    prices = fc.reindex(fc.index.union(known.index))
+    versions = prices.pop("model_version").astype(object)
+    for q in ("p10", "p50", "p90"):
+        prices.loc[known.index, q] = known
+    versions.loc[known.index] = PUBLISHED
+    share = store.forecast_range(Target.ren_share.value, first, end)["p50"]
+    provider = store.provider_renewable_share(first, end)
+    share = share.combine_first(provider) if len(provider) else share
+    return prices, share, versions
+
+
+@router.post(
+    "/recommend",
+    response_model=RecommendResponse,
+    responses={422: {"description": "invalid request or no forecast for the whole window"}},
+    dependencies=[Depends(require_api_key)],
+)
+def recommend_load(req: LoadRequest, store: StoreDep) -> RecommendResponse:
+    """Best start time for a flexible load (optimizer, spec Section 13)."""
+    prices, share, versions = window_inputs(store, req)
+    try:
+        rec = recommend(req, prices, share if share.notna().any() else None,
+                        latest_available=store.latest_slot(Target.price.value))  # fmt: skip
+    except OptimizerError as err:
+        raise HTTPException(status_code=err.status_code, detail=str(err)) from err
+    start = pd.Timestamp(rec.recommended_start).tz_convert("UTC")
+    used = versions.reindex(pd.date_range(start, periods=rec.n_slots, freq="15min"))
+    models = sorted({str(v) for v in used.dropna() if v != PUBLISHED})
+    cost_range = rec.cost_range_p10_p90_eur
+    return RecommendResponse(
+        recommended_start=rec.recommended_start,
+        recommended_end=rec.recommended_end,
+        expected_cost_eur=round(rec.expected_cost_eur, 2),
+        cost_if_start_now_eur=round(rec.cost_if_start_now_eur, 2),
+        expected_saving_eur=round(rec.expected_saving_eur, 2),
+        expected_saving_pct=_num(rec.expected_saving_pct, 1),
+        cost_range_p10_p90_eur=(round(cost_range[0], 2), round(cost_range[1], 2))
+        if cost_range else None,
+        mean_renewable_share_pct=_num(rec.mean_renewable_share_pct, 1),
+        model_version=", ".join(models) if models else PUBLISHED,
+        n_slots=rec.n_slots,
+        risk_mode=rec.risk_mode,
+        weight_cost=rec.weight_cost,
+        known_price_slots=int((used == PUBLISHED).sum()),
+    )  # fmt: skip
+
+
+def _metric_rows(df: pd.DataFrame) -> list[DailyMetric]:
+    if "skill" not in df and {"mae", "baseline_mae"} <= set(df.columns):
+        df = df.assign(skill=1 - df["mae"] / df["baseline_mae"])
+    fields = set(DailyMetric.model_fields)
+    rows: list[DailyMetric] = []
+    for record in df.to_dict(orient="records"):
+        clean: dict[str, Any] = {}
+        for k, v in record.items():
+            if k in fields:
+                clean[str(k)] = None if isinstance(v, float) and math.isnan(v) else v
+        rows.append(DailyMetric(**clean))
+    return rows
+
+
+@router.get("/metrics/daily", response_model=DailyMetrics, responses={404: {"model": ErrorMessage}})
+def metrics_daily(
+    store: StoreDep,
+    registry: RegistryDep,
+    days: Annotated[int, Query(ge=1, le=365)] = 30,
+    target: Target = Target.price,
+    source: Literal["live", "backtest"] = "live",
+) -> DailyMetrics:
+    """Recent daily metrics: live evaluation of stored forecasts, or the champion's backtest."""
+    if source == "live":
+        since = datetime.now(UTC).astimezone(local_tz()).date() - timedelta(days=days)
+        df = store.evaluation_daily(target.value, since)
+    else:
+        found = registry.backtest_daily(target.value)
+        if found is None:
+            raise HTTPException(status_code=404, detail=f"no {target.value} champion backtest")
+        df, version = found
+        df = df.sort_values("delivery_date").tail(days).assign(model_version=version)
+    return DailyMetrics(target=target, source=source, days=_metric_rows(df))
+
+
+@router.get("/model", response_model=ModelInfo, responses={404: {"model": ErrorMessage}})
+def model_info(registry: RegistryDep, target: Target = Target.price) -> ModelInfo:
+    """Champion model info: version, train date, backtest metrics, feature list."""
+    info = registry.info(target.value)
+    if info is None:
+        raise HTTPException(status_code=404, detail=f"no {target.value} champion registered")
+    return ModelInfo(**info)
 
 
 app.include_router(router)
