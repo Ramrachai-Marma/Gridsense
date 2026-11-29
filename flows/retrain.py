@@ -3,9 +3,11 @@
 Window ``schedules.retrain`` (Sunday early morning, Europe/Berlin); skips if this ISO week was
 already retrained. For each target it runs the Step 4.5 pipeline without Optuna (tuned
 parameters come from the config): DVC snapshot -> walk-forward backtest -> final fit -> SHAP
--> register. A new version becomes ``challenger`` (``champion`` only if none exists); the
-promotion gate (Step 7.3) decides whether it replaces the champion. Afterwards the new data
-snapshots are pushed to the DVC remote (DagsHub) when credentials are configured.
+-> register. A new version becomes ``challenger`` (``champion`` only if none exists), then the
+promotion gate (Step 7.3, ``models/promotion.py``) compares it with the champion on the same
+window and promotes or rejects it. The data/model tests run first in the workflow and their
+result arrives as ``GRIDSENSE_TESTS_PASSED`` (missing = not run = the gate rejects).
+Afterwards the new data snapshots are pushed to the DVC remote (DagsHub).
 
 Run by hand:   uv run python -m flows.retrain --manual [--force] [--targets price]
 """
@@ -50,6 +52,13 @@ def train_target(engine: Engine, name: str) -> dict[str, Any]:
     return {k: summary[k] for k in keep if k in summary}
 
 
+def gate(name: str, version: str, tests_passed: bool) -> dict[str, Any]:
+    """Promotion gate for the new challenger (Step 7.3)."""
+    from gridsense.models.promotion import decide
+
+    return decide(name, version, tests_passed)
+
+
 def dvc_push() -> str:
     """Push the snapshots to the DVC remote with the MLflow (DagsHub) credentials."""
     user = os.environ.get("MLFLOW_TRACKING_USERNAME")
@@ -84,8 +93,12 @@ def retrain(
             reason = f"already retrained in {week}"
         if reason:
             return skipped(details, reason)
+        tests_passed = os.environ.get("GRIDSENSE_TESTS_PASSED", "").lower() == "true"
+        details["tests_passed"] = tests_passed
         for name in targets:
             details[name] = train_target(engine, name)
+            if details[name].get("alias") == "challenger":
+                details[name]["gate"] = gate(name, details[name]["version"], tests_passed)
             log.info("%s: %s", name, details[name])
         details["dvc_push"] = dvc_push()
         return dict(details)

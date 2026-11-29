@@ -97,3 +97,12 @@ writes a `pipeline_runs` row (`success` / `skipped` / `waiting` / `failed`).
 By hand: GitHub -> Actions -> workflow -> Run workflow (ignores the window; "force" redoes
 work), or locally `make flow FLOW=forecast`.
 
+### Promotion gate and rollback (Step 7.3)
+The weekly `retrain` workflow first runs the data and model tests, then trains a challenger per
+target and runs the gate (`models/promotion.py`): both models are compared on the most recent
+28 delivery days covered by both walk-forward backtests (out-of-sample for each). Promote only
+if MAE_challenger <= MAE_champion x 0.98, |coverage - 0.80| <= 0.05 and the tests passed. The
+decision and reason are logged as a `promotion` run in `gridsense-backtests` and as tags on the
+challenger version; a promoted challenger becomes `champion`, the old one `previous_champion`.
+Rollback: `make rollback VERSION=n TARGET=price` or GitHub Actions -> rollback -> Run workflow.
+

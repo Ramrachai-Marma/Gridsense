@@ -36,7 +36,22 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/setup
+
+      # Rule 3 of the promotion gate (spec 17): the data and model tests must pass. They run
+      # without a database (integration tests skip) and their outcome is handed to the gate.
+      - name: Data and model tests
+        id: tests
+        continue-on-error: true
+        env:
+          DATABASE_URL: ""
+          MLFLOW_TRACKING_URI: ""
+        run: |
+          uv sync --python 3.12 --locked
+          uv run pytest tests/unit tests/data -q -p no:cacheprovider --no-cov
+
       - name: Run retrain
+        env:
+          GRIDSENSE_TESTS_PASSED: ${{ steps.tests.outcome == 'success' }}
         run: |
           set -o pipefail
           uv run --no-sync python -m flows.retrain ${{ inputs.force && '--force' || '' }} 2>&1 | tee job.log

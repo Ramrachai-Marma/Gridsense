@@ -1,0 +1,46 @@
+# Manual rollback of the champion alias in the DagsHub MLflow registry (Step 7.3, spec 17).
+# Same as `make rollback VERSION=n TARGET=...`, but without a local setup.
+name: rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Model
+        type: choice
+        options: [price, ren_share]
+        default: price
+      version:
+        description: Version that becomes champion again
+        required: true
+        type: string
+      reason:
+        description: Why
+        type: string
+        default: manual rollback
+
+concurrency:
+  group: rollback
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
+      MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
+      MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+      GRIDSENSE_ENV: prod
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup
+      - name: Roll back
+        env:
+          TARGET: ${{ inputs.target }}
+          VERSION: ${{ inputs.version }}
+          REASON: ${{ inputs.reason }} (by ${{ github.actor }})
+        run: uv run --no-sync python -m gridsense.models.promotion rollback --target "$TARGET" --version "$VERSION" --reason "$REASON"

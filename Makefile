@@ -5,7 +5,7 @@ MODELS ?= naive_1d seasonal_naive_7d lgbm_quantiles
 TARGET ?= price
 TUNE ?=
 
-.PHONY: setup lint test migrate up down status up-docker down-docker backfill eda backtest train forecast serve dashboard business flow
+.PHONY: setup lint test migrate up down status up-docker down-docker backfill eda backtest train forecast serve dashboard business flow rollback
 
 setup:
 	uv sync --python $(PYTHON_VERSION)
@@ -53,6 +53,9 @@ train:  ## train + register a model (TARGET=price|ren_share; add TUNE=--tune for
 
 flow:  ## run one scheduled job by hand: make flow FLOW=ingest|forecast|prices|evaluate|monitor|retrain [FORCE=1]
 	uv run python -m flows.$(FLOW) --manual $(if $(FORCE),--force)
+
+rollback:  ## move the champion alias back: make rollback VERSION=n [TARGET=price|ren_share] (MLFLOW_* must point at the registry)
+	uv run python -m gridsense.models.promotion rollback --target $(TARGET) --version $(VERSION)
 
 business:  ## cost saving of the champion's recommendations for the reference load (spec 12.3)
 	uv run python -m gridsense.evaluation.business

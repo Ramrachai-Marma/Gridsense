@@ -2,8 +2,8 @@
 
 Every training run logs ``git_sha``, ``config_hash``, ``feature_version``/feature list and the
 DVC ``snapshot_id`` of its training data. Models are registered as ``gridsense-price`` (and
-``gridsense-renshare``) with the aliases ``champion`` / ``challenger``. The promotion gate and
-rollback are added in Step 7.2.
+``gridsense-renshare``) with the aliases ``champion`` / ``challenger``. The promotion gate
+(:func:`promotion_gate`) and rollback live here and in ``models/promotion.py`` (Step 7.3).
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -141,3 +142,59 @@ def alias_version(registered_name: str, alias: str) -> str | None:
 def load_alias(registered_name: str, alias: str = CHAMPION) -> Any:
     """Load the pyfunc model behind an alias (e.g. the champion for the daily forecast)."""
     return mlflow.pyfunc.load_model(f"models:/{registered_name}@{alias}")
+
+
+# ------------------------------------------------------------------ promotion gate (Section 17)
+PREVIOUS_CHAMPION = "previous_champion"
+COVERAGE_TARGET = 0.80
+
+
+@dataclass(frozen=True)
+class GateResult:
+    """Outcome of the promotion gate: decision, one reason per rule, and the numbers."""
+
+    promote: bool
+    reasons: list[str]
+    metrics: dict[str, float]
+
+    @property
+    def reason(self) -> str:
+        return "; ".join(self.reasons)
+
+
+def promotion_gate(
+    champion: dict[str, float],
+    challenger: dict[str, float],
+    tests_passed: bool,
+    min_improvement: float | None = None,
+    coverage_tolerance: float | None = None,
+) -> GateResult:
+    """Spec 17: promote only if all three rules hold on the same evaluation window.
+
+    1. MAE_challenger <= MAE_champion * (1 - min_improvement)
+    2. |coverage_challenger - 0.80| <= coverage_tolerance
+    3. all data and model tests passed
+    ``champion``/``challenger`` hold ``mae`` and ``coverage`` on that window.
+    """
+    cfg = settings.promotion
+    improvement = cfg.min_improvement if min_improvement is None else min_improvement
+    tolerance = cfg.coverage_tolerance if coverage_tolerance is None else coverage_tolerance
+    limit = champion["mae"] * (1 - improvement)
+    mae_ok = challenger["mae"] <= limit
+    cov_gap = abs(challenger["coverage"] - COVERAGE_TARGET)
+    cov_ok = cov_gap <= tolerance
+    reasons = [
+        f"MAE {challenger['mae']:.3f} {'<=' if mae_ok else '>'} {limit:.3f} "
+        f"(champion {champion['mae']:.3f} - {improvement:.0%})",
+        f"coverage {challenger['coverage']:.3f} {'within' if cov_ok else 'outside'} "
+        f"{COVERAGE_TARGET:.2f} +/- {tolerance:.2f}",
+        "tests passed" if tests_passed else "tests failed or not run",
+    ]
+    metrics = {
+        "champion_mae": champion["mae"],
+        "champion_coverage": champion["coverage"],
+        "challenger_mae": challenger["mae"],
+        "challenger_coverage": challenger["coverage"],
+        "mae_limit": limit,
+    }
+    return GateResult(mae_ok and cov_ok and tests_passed, reasons, metrics)
