@@ -1,27 +1,32 @@
 """Ingestion flows (spec Section 14).
 
-``ingest_forecasts`` (daily 09:30 Europe/Berlin): snapshot the weather forecast and the
-provider forecasts (wind, solar, load, renewable share) that exist right now, with the real
-fetch time as issue time. Run every day from day 1: this history is what makes leakage-free
-training possible later.
+``ingest_forecasts`` (daily, Europe/Berlin window ``schedules.ingest_forecasts``, before the
+10:00 cutoff): snapshot the weather forecast and the provider forecasts (wind, solar, load,
+renewable share) that exist right now, with the real fetch time as issue time. Run every day
+from day 1: this history is what makes leakage-free training possible later. Skips if today's
+snapshot already succeeded (several GitHub cron attempts per morning, decision #53).
 
-Run once by hand:   uv run python -m flows.ingest
+Run by hand:   uv run python -m flows.ingest --manual [--force]
 """
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from datetime import UTC, date, datetime
 from typing import Any
 
-from prefect import flow, get_run_logger, task
+from prefect import flow, task
 from prefect.cache_policies import NO_CACHE
 from sqlalchemy import Engine
 
+from flows.schedule import RunContext, run_context, skip_reason, skipped, succeeded_before
 from gridsense.db import get_engine, pipeline_run
 from gridsense.ingestion.energy_charts import EnergyChartsClient, load_forecast_snapshot
 from gridsense.ingestion.weather import OpenMeteoClient, load_weather_snapshot
 from gridsense.timeutils import local_day_of
+
+log = logging.getLogger(__name__)
 
 
 @task(retries=2, retry_delay_seconds=60, cache_policy=NO_CACHE)
@@ -56,14 +61,23 @@ def run_snapshots(steps: dict[str, Callable[[], int]], details: dict[str, Any]) 
     return details
 
 
-@flow(name="ingest_forecasts")
-def ingest_forecasts(today: date | None = None) -> dict[str, Any]:
+@flow(name="ingest_forecasts", validate_parameters=False)
+def ingest_forecasts(ctx: RunContext | None = None, engine: Engine | None = None) -> dict[str, Any]:
     """Daily forecast snapshot (weather + provider forecasts) -> validate -> store."""
-    logger = get_run_logger()
-    engine = get_engine()
-    day = today or local_day_of(datetime.now(UTC))
+    ctx = ctx or RunContext(now=datetime.now(UTC), manual=True)
+    engine = engine or get_engine()
+    day = local_day_of(ctx.now)
     with pipeline_run(engine, "ingest_forecasts") as details:
         details["today"] = day.isoformat()
+        reason = skip_reason("ingest_forecasts", ctx)
+        if (
+            reason is None
+            and not ctx.force
+            and succeeded_before(engine, "ingest_forecasts", "today", day.isoformat())
+        ):
+            reason = f"snapshot for {day} already stored"
+        if reason:
+            return skipped(details, reason)
         run_snapshots(
             {
                 "weather": lambda: snapshot_weather(engine, day),
@@ -71,9 +85,9 @@ def ingest_forecasts(today: date | None = None) -> dict[str, Any]:
             },
             details,
         )
-        logger.info("ingest_forecasts done: %s", details)
+        log.info("ingest_forecasts done: %s", details)
         return dict(details)
 
 
 if __name__ == "__main__":
-    ingest_forecasts()
+    ingest_forecasts(run_context(__doc__.splitlines()[0]))

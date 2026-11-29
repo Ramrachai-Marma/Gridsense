@@ -5,7 +5,7 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\schedule_daily_ingest.ps1
 #   Remove:  Unregister-ScheduledTask -TaskPath "\GridSense\" -TaskName ingest_forecasts
 param(
-    [string]$Time = "09:30"   # keep in sync with configs/base.yaml schedules.ingest_forecasts
+    [string]$Time = "09:30"   # local fallback; in the cloud GitHub Actions runs it (Step 7.2)
 )
 
 $repo = (Resolve-Path "$PSScriptRoot\..").Path

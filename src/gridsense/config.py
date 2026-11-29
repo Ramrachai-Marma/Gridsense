@@ -52,6 +52,8 @@ class IngestionConfig(BaseModel):
     backfill_start: date
     reingest_days: int
     forecast_production_types: list[str]
+    # actual generation kept by the live price job (None = all types; decision #52/#53)
+    live_actual_production_types: list[str] | None = None
     backfill_forecast_issue_local: dict[str, time]
     actual_generation_lag_minutes: int = 180
 
@@ -86,10 +88,23 @@ class WeatherConfig(BaseModel):
     locations: dict[str, Location]
 
 
-class SchedulesConfig(BaseModel):
-    """Local (Europe/Berlin) run times of the scheduled flows."""
+class RunWindow(BaseModel):
+    """Local (Europe/Berlin) window in which a scheduled job may run."""
 
-    ingest_forecasts: time
+    start: time
+    end: time
+    give_up: time | None = None  # after this, "not ready yet" counts as a failure
+    weekday: int | None = None  # 0 = Monday ... 6 = Sunday; None = every day
+
+
+class SchedulesConfig(BaseModel):
+    """Run windows of the scheduled flows (decision #53)."""
+
+    ingest_forecasts: RunWindow
+    forecast_daily: RunWindow
+    ingest_prices: RunWindow
+    monitor: RunWindow
+    retrain: RunWindow
 
 
 class ModelConfig(BaseModel):

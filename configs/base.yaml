@@ -13,6 +13,8 @@ ingestion:
   backfill_start: "2022-01-01"
   reingest_days: 7
   forecast_production_types: [solar, wind_onshore, wind_offshore, load]
+  # Actual generation stored by the daily ingest_prices job: only what features read (Neon 1 GB).
+  live_actual_production_types: [wind_onshore, wind_offshore]
   # Actual generation of a slot is public about 2 h after the slot ends (observed 2026-11-28);
   # features treat it as known 180 min after the slot end.
   actual_generation_lag_minutes: 180
@@ -48,8 +50,15 @@ weather:
     munich: {lat: 48.14, lon: 11.58, weight: 1}
     freiburg: {lat: 47.99, lon: 7.84, weight: 1}
 schedules:
-  # Local Europe/Berlin times (spec Section 14).
-  ingest_forecasts: "09:30"
+  # Europe/Berlin run windows of the scheduled jobs (spec Section 14, decision #53). GitHub cron
+  # runs in UTC and can start late, so each workflow fires at both possible UTC times (summer and
+  # winter) and flows/schedule.py runs the job only inside its local window. Spec times: ingest
+  # 09:30, forecast 10:00, prices 13:30 retry until 16:00, monitor 17:00, retrain Sun 03:00.
+  ingest_forecasts: {start: "07:00", end: "10:00"}  # the snapshot must exist before the cutoff
+  forecast_daily: {start: "10:00", end: "23:59"}    # as_of is always the cutoff
+  ingest_prices: {start: "13:00", end: "17:30", give_up: "16:00"}
+  monitor: {start: "17:00", end: "23:59"}
+  retrain: {start: "02:30", end: "06:00", weekday: 6}  # Sunday (Monday = 0)
 model:
   # Optuna-tuned (Step 4.5, 50 trials, tuning-window MAE 19.44 vs 19.81 with the spec 11.3
   # start values lr 0.03 / 63 leaves / 50 min child / 0.8 / 0.8). subsample needs subsample_freq.

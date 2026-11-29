@@ -324,10 +324,21 @@ def store_renewable_share(engine: Engine, df: pd.DataFrame) -> int:
 
 
 def load_generation(
-    client: EnergyChartsClient, engine: Engine, start: date, end: date, refresh: bool = False
+    client: EnergyChartsClient,
+    engine: Engine,
+    start: date,
+    end: date,
+    refresh: bool = False,
+    production_types: list[str] | None = None,
 ) -> tuple[int, int]:
-    """Fetch actual generation for local dates; store generation and actual shares."""
+    """Fetch actual generation for local dates; store generation and actual shares.
+
+    ``production_types`` limits the stored generation rows (None = all); the renewable
+    share is always stored.
+    """
     gen, share = client.fetch_public_power(start, end, refresh=refresh)
+    if production_types is not None:
+        gen = gen[gen["production_type"].isin(production_types)].reset_index(drop=True)
     return store_generation_actual(engine, gen), store_renewable_share(engine, share)
 
 

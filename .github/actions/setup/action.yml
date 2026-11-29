@@ -1,0 +1,16 @@
+# Shared setup of the scheduled pipeline workflows (Step 7.2): Python 3.12 + uv with the
+# dependency cache (keyed on uv.lock) + the locked runtime dependencies (no dev tools).
+name: gridsense-setup
+description: Install GridSense with uv (cached)
+runs:
+  using: composite
+  steps:
+    - name: Set up uv (with cache)
+      uses: astral-sh/setup-uv@v6
+      with:
+        enable-cache: true
+        cache-dependency-glob: uv.lock
+
+    - name: Install
+      shell: bash
+      run: uv sync --python 3.12 --locked --no-dev

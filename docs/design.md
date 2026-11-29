@@ -77,3 +77,23 @@ binary COPY + row-count check). Neon keeps only what the code reads from the two
 (4 weather feature variables, wind actuals) to stay well inside the 1 GB free tier; the full
 history stays local and in the DVC snapshots. Both champions were re-trained with MLflow on
 DagsHub (training data read from the local copy to save Neon compute hours).
+
+### Scheduled jobs (Step 7.2)
+GitHub Actions runs the flows; no Prefect server (the `@flow` decorators run in Prefect's
+ephemeral mode). Cron is UTC, so each workflow fires at every UTC time that can fall into the
+job's Europe/Berlin window in winter or summer; `flows/schedule.py` runs a job only inside its
+window (`schedules` in the config) and skips work already done. Every run, skipped ones too,
+writes a `pipeline_runs` row (`success` / `skipped` / `waiting` / `failed`).
+
+| Workflow | Berlin window | Does | Done when |
+|---|---|---|---|
+| ingest_forecasts | 07:00-10:00 | weather + provider forecast snapshot | today's snapshot succeeded |
+| forecast_daily | from 10:00 | D+1 forecast of both champions, as_of = cutoff | D+1 forecast at the cutoff stored |
+| ingest_prices | 13:00-17:30, every 30 min | D+1 auction prices + recent actuals; `waiting` until published, fails after 16:00 | D+1 prices complete |
+| evaluate_daily | after ingest_prices succeeds | score stored forecasts vs. actuals -> `evaluation_daily` | day already evaluated |
+| monitor | from 17:00 | rolling 7-day MAE vs. champion backtest MAE | ran today |
+| retrain | Sunday 02:30-06:00 | challengers for both targets + `dvc push` | ran this ISO week |
+
+By hand: GitHub -> Actions -> workflow -> Run workflow (ignores the window; "force" redoes
+work), or locally `make flow FLOW=forecast`.
+

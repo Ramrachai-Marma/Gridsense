@@ -1,0 +1,253 @@
+"""Scheduled jobs against PostgreSQL: guards, idempotency, waiting/failed paths (Step 7.2).
+
+The flows are called through ``.fn`` (the plain function behind the Prefect decorator), with a
+fake clock, a fake Energy-Charts client and a constant champion; no network, no MLflow.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
+
+import numpy as np
+import pandas as pd
+import pytest
+from sqlalchemy import Engine, text
+
+from flows.evaluate import evaluate_daily
+from flows.forecast import forecast_daily_flow, forecast_stored
+from flows.ingest import ingest_forecasts
+from flows.monitor import monitor, rolling_mae
+from flows.prices import ingest_prices
+from flows.retrain import retrain
+from flows.schedule import RunContext
+from gridsense.db import pipeline_run
+from gridsense.models.baselines import day_index
+from gridsense.models.forecast import Champion, write_predictions
+from gridsense.timeutils import forecast_cutoff, local_tz
+
+TODAY = date(2026, 12, 1)  # Tuesday, winter (UTC+1)
+TOMORROW = TODAY + timedelta(days=1)
+TABLES = "predictions, prices, renewable_share, generation_actual, evaluation_daily, pipeline_runs"
+
+
+def at(hh: int, mm: int = 0, day: date = TODAY, **kw: Any) -> RunContext:
+    local = datetime(day.year, day.month, day.day, hh, mm, tzinfo=local_tz())
+    return RunContext(now=local.astimezone(UTC), **kw)
+
+
+@pytest.fixture
+def engine(migrated_engine: Engine) -> Iterator[Engine]:
+    with migrated_engine.begin() as conn:
+        conn.execute(text(f"TRUNCATE {TABLES}"))
+    yield migrated_engine
+    with migrated_engine.begin() as conn:
+        conn.execute(text(f"TRUNCATE {TABLES}"))
+
+
+def runs(engine: Engine, flow: str) -> list[tuple[str, str]]:
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text("SELECT status, coalesce(details->>'reason', '') FROM pipeline_runs "
+                 "WHERE flow_name = :f ORDER BY id"), {"f": flow},
+        ).all()  # fmt: skip
+    return [(r[0], r[1]) for r in rows]
+
+
+def count(engine: Engine, sql: str) -> int:
+    with engine.connect() as conn:
+        return int(conn.execute(text(sql)).scalar() or 0)
+
+
+def days_index(first: date, last: date) -> pd.DatetimeIndex:
+    """UTC slots of the local days ``first``..``last``."""
+    days = [first + timedelta(days=i) for i in range((last - first).days + 1)]
+    return pd.DatetimeIndex(np.concatenate([day_index(d) for d in days]))
+
+
+# ------------------------------------------------------------------------------ pipeline_run
+
+
+def test_pipeline_run_statuses(engine: Engine) -> None:
+    for status in ("skipped", "waiting"):
+        with pipeline_run(engine, "x") as details:
+            details["status"] = status
+    with (
+        pytest.raises(ValueError, match="unknown pipeline status"),
+        pipeline_run(engine, "x") as details,
+    ):
+        details["status"] = "bogus"
+    assert [s for s, _ in runs(engine, "x")] == ["skipped", "waiting", "failed"]
+
+
+# ------------------------------------------------------------------------------ forecasts
+
+
+def test_ingest_forecasts_guard(engine: Engine) -> None:
+    out = ingest_forecasts.fn(at(19), engine)
+    assert out["status"] == "skipped" and "07:00-10:00" in out["reason"]
+    with pipeline_run(engine, "ingest_forecasts") as details:  # an earlier successful run
+        details["today"] = TODAY.isoformat()
+    out = ingest_forecasts.fn(at(9, 15), engine)
+    assert out["status"] == "skipped" and "already stored" in out["reason"]
+
+
+class Constant:
+    def predict(self, features: pd.DataFrame) -> pd.DataFrame:
+        n = len(features)
+        return pd.DataFrame({"p10": np.full(n, 70.0), "p50": np.full(n, 80.0),
+                             "p90": np.full(n, 90.0)})  # fmt: skip
+
+
+def loader(target: str) -> Champion:
+    return Champion(Constant(), f"gridsense-{target}:1")
+
+
+def test_forecast_daily_runs_once_with_as_of_cutoff(engine: Engine) -> None:
+    assert forecast_daily_flow.fn(at(9, 20), engine, loader)["status"] == "skipped"
+    early = forecast_daily_flow.fn(at(9, 20, manual=True), engine, loader)
+    assert early["status"] == "skipped" and "before the forecast cutoff" in early["reason"]
+
+    late = forecast_daily_flow.fn(at(14, 20), engine, loader)  # GitHub started 4 h late
+    assert late.get("status") is None and late["as_of"] == forecast_cutoff(TOMORROW).isoformat()
+    with engine.connect() as conn:
+        issues = conn.execute(text("SELECT DISTINCT issue_time_utc FROM predictions")).all()
+    assert issues == [(forecast_cutoff(TOMORROW),)]  # stored as issued at the cutoff
+    assert forecast_stored(engine, TOMORROW)
+    n = count(engine, "SELECT count(*) FROM predictions")
+    assert n == 2 * len(day_index(TOMORROW))
+
+    again = forecast_daily_flow.fn(at(15, 20), engine, loader)
+    assert again["status"] == "skipped" and "already stored" in again["reason"]
+    forecast_daily_flow.fn(at(16, manual=True, force=True), engine, loader)  # forced redo
+    assert count(engine, "SELECT count(*) FROM predictions") == n  # no duplicates
+    assert [s for s, _ in runs(engine, "forecast_daily")] == [
+        "skipped", "skipped", "success", "skipped", "success"]  # fmt: skip
+
+
+def test_forecast_daily_fails_without_champion(engine: Engine) -> None:
+    with pytest.raises(RuntimeError, match="no forecast stored"):
+        forecast_daily_flow.fn(at(11), engine, lambda target: None)
+    assert runs(engine, "forecast_daily")[-1][0] == "failed"
+
+
+# ---------------------------------------------------------------------------------- prices
+
+
+class FakeEnergyCharts:
+    """Serves prices up to ``published`` (inclusive) and wind/solar actuals."""
+
+    def __init__(self, published: date) -> None:
+        self.published = published
+
+    def fetch_price(self, start: date, end: date, refresh: bool = False) -> pd.DataFrame:
+        days = [
+            start + timedelta(days=i) for i in range((min(end, self.published) - start).days + 1)
+        ]
+        idx = pd.DatetimeIndex(np.concatenate([day_index(d) for d in days])) if days else \
+            pd.DatetimeIndex([], tz="UTC")  # fmt: skip
+        return pd.DataFrame({"ts_utc": idx, "bzn": "DE-LU", "price_eur_mwh": 100.0,
+                             "resolution_min": 15, "source": "test"})  # fmt: skip
+
+    def fetch_public_power(self, start: date, end: date, refresh: bool = False) -> Any:
+        idx = days_index(start, end)
+        gen = pd.concat([pd.DataFrame({"ts_utc": idx, "production_type": t, "mw": 1000.0,
+                                       "source": "test"})
+                         for t in ("wind_onshore", "wind_offshore", "solar")])  # fmt: skip
+        share = pd.DataFrame({"ts_utc": idx, "kind": "actual",
+                              "issue_time_utc": pd.Series(pd.NaT, index=range(len(idx)),
+                                                          dtype="datetime64[us, UTC]"),
+                              "share_pct": 55.0})  # fmt: skip
+        return gen.reset_index(drop=True), share
+
+
+def test_ingest_prices_waits_then_fails_after_give_up(engine: Engine) -> None:
+    client = FakeEnergyCharts(published=TODAY)  # tomorrow's auction not out yet
+    assert ingest_prices.fn(at(12), engine, client)["status"] == "skipped"  # before 13:00
+    waiting = ingest_prices.fn(at(13, 40), engine, client)
+    assert waiting["status"] == "waiting" and "not published yet (0/96)" in waiting["reason"]
+    with pytest.raises(RuntimeError, match="after the last attempt"):
+        ingest_prices.fn(at(16, 10), engine, client)
+    assert [s for s, _ in runs(engine, "ingest_prices")] == ["skipped", "waiting", "failed"]
+
+
+def test_ingest_prices_stores_once_published(engine: Engine) -> None:
+    client = FakeEnergyCharts(published=TOMORROW)
+    out = ingest_prices.fn(at(13, 40), engine, client)
+    assert out.get("status") is None and out["price_rows"] == 2 * 96
+    types = count(engine, "SELECT count(DISTINCT production_type) FROM generation_actual")
+    assert types == 2  # only the configured wind types are kept (solar dropped)
+    assert count(engine, "SELECT count(*) FROM renewable_share WHERE kind = 'actual'") == 3 * 96
+    again = ingest_prices.fn(at(14, 10), engine, client)
+    assert again["status"] == "skipped" and "already complete" in again["reason"]
+
+
+# ------------------------------------------------------------------------------ evaluation
+
+
+def seed_prices(engine: Engine, first: date, last: date, value: float) -> None:
+    idx = days_index(first, last)
+    with engine.begin() as conn:
+        conn.execute(
+            text("INSERT INTO prices (ts_utc, bzn, price_eur_mwh, resolution_min, source, "
+                 "ingested_at) VALUES (:ts, 'DE-LU', :v, 15, 'test', now()) "
+                 "ON CONFLICT DO NOTHING"),
+            [{"ts": ts.to_pydatetime(), "v": value} for ts in idx],
+        )  # fmt: skip
+
+
+def test_evaluate_daily_scores_each_day_once(engine: Engine) -> None:
+    seed_prices(engine, TOMORROW - timedelta(days=7), TOMORROW, 100.0)
+    slots = day_index(TOMORROW)
+    fc = pd.DataFrame({"p10": 90.0, "p50": 104.0, "p90": 110.0}, index=slots)
+    write_predictions(engine, fc, "price", "gridsense-price:3", forecast_cutoff(TOMORROW), "r")
+    late = pd.DataFrame({"p10": 0.0, "p50": 0.0, "p90": 0.0}, index=slots)  # after the cutoff
+    write_predictions(engine, late, "price", "gridsense-price:4",
+                      forecast_cutoff(TOMORROW) + timedelta(hours=2), "r2")  # fmt: skip
+
+    out = evaluate_daily.fn(at(13, 45), engine)
+    assert out["evaluated"]["price"] == [
+        {"day": TOMORROW.isoformat(), "model_version": "gridsense-price:3", "mae": 4.0,
+         "baseline_mae": 0.0}]  # fmt: skip
+    with engine.connect() as conn:
+        row = conn.execute(text("SELECT model_version, mae, coverage_p10_p90, n_slots "
+                                "FROM evaluation_daily")).one()  # fmt: skip
+    assert tuple(row) == ("gridsense-price:3", 4.0, 1.0, 96)
+
+    again = evaluate_daily.fn(at(14, 15), engine)
+    assert again["status"] == "skipped"
+    assert count(engine, "SELECT count(*) FROM evaluation_daily") == 1
+
+    # monitor reads it back
+    assert rolling_mae(engine, "price", at(17).local)["mae_7d"] == 4.0
+
+
+def test_monitor_records_ratio_once_a_day(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("flows.monitor.champion_backtest_mae", lambda target: 2.0)
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO evaluation_daily (delivery_date, target, model_version, "
+                          "mae, baseline_mae, n_slots) VALUES (:d, 'price', 'v', 3.0, 5.0, 96)"),
+                     {"d": TODAY})  # fmt: skip
+    assert monitor.fn(at(12), engine)["status"] == "skipped"
+    out = monitor.fn(at(17, 10), engine)
+    assert out["price"] == {"days": 1, "mae_7d": 3.0, "baseline_mae_7d": 5.0,
+                            "backtest_mae": 2.0, "ratio": 1.5, "state": "degraded"}  # fmt: skip
+    assert out["ren_share"]["state"] == "no data"
+    assert monitor.fn(at(18, 10), engine)["status"] == "skipped"
+
+
+def test_retrain_guard_and_weekly_idempotency(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trained: list[str] = []
+    monkeypatch.setattr("flows.retrain.train_target",
+                        lambda eng, name: trained.append(name) or {"version": "2"})  # fmt: skip
+    monkeypatch.setattr("flows.retrain.dvc_push", lambda: "pushed")
+    sunday = date(2026, 12, 6)
+    assert retrain.fn(at(3, day=TODAY), engine)["status"] == "skipped"  # Tuesday
+    out = retrain.fn(at(3, day=sunday), engine)
+    assert out["week"] == "2026-W49" and out["dvc_push"] == "pushed"
+    assert trained == ["price", "ren_share"]
+    assert retrain.fn(at(4, day=sunday), engine)["status"] == "skipped"  # same week
+    assert trained == ["price", "ren_share"]

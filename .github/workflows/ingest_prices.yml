@@ -1,0 +1,41 @@
+# Published day-ahead prices for D+1 and recent actuals (Step 7.2, decision #53). Cron is UTC and fires at every time that can fall into the
+# job's Europe/Berlin window in summer (UTC+2) or winter (UTC+1); flows/schedule.py runs the job
+# only inside that window and skips work already done. "Run workflow" (manual) ignores the
+# window; tick "force" to redo work that is already done.
+name: ingest_prices
+
+on:
+  schedule:
+    # every 30 min, Berlin ~13:10-17:10; waits until the auction result (13:00) is published,
+    # fails only after 16:00 (the alert)
+    - cron: "10,40 11-15 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Redo work that is already done
+        type: boolean
+        default: false
+
+concurrency:
+  group: ingest_prices
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
+      MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
+      MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+      GRIDSENSE_ENV: prod
+      PREFECT_SERVER_ANALYTICS_ENABLED: "false"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup
+      - name: Run ingest_prices
+        run: uv run --no-sync python -m flows.prices ${{ inputs.force && '--force' || '' }}

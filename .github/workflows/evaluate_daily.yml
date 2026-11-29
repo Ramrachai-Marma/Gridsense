@@ -1,0 +1,40 @@
+# Daily evaluation of stored forecasts against actuals (Step 7.2, decision #53). Runs after every
+# successful ingest_prices run (an attempt that only waited finds nothing new and skips), or by
+# hand ("Run workflow"; tick "force" to re-score days already evaluated).
+name: evaluate_daily
+
+on:
+  workflow_run:
+    workflows: [ingest_prices]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Re-score days already evaluated
+        type: boolean
+        default: false
+
+concurrency:
+  group: evaluate_daily
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
+      MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
+      MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+      GRIDSENSE_ENV: prod
+      PREFECT_SERVER_ANALYTICS_ENABLED: "false"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup
+      - name: Run evaluate_daily
+        run: uv run --no-sync python -m flows.evaluate --manual ${{ inputs.force && '--force' || '' }}

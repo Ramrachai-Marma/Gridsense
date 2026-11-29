@@ -88,18 +88,26 @@ def upsert(
     return len(rows)
 
 
+RUN_STATUSES = ("success", "skipped", "waiting", "failed")
+
+
 @contextmanager
 def pipeline_run(engine: Engine, flow_name: str) -> Iterator[dict[str, Any]]:
     """Record one ``pipeline_runs`` row for a flow run (spec Section 14).
 
     Yields a ``details`` dict the flow can fill; the row is written when the block ends,
-    with status 'success', or 'failed' plus the error if an exception escapes.
+    with status 'success', or 'failed' plus the error if an exception escapes. A flow that
+    did no work sets ``details["status"]`` to 'skipped' (outside its window / already done)
+    or 'waiting' (input not published yet).
     """
     started = datetime.now(UTC)
     details: dict[str, Any] = {}
     status = "success"
     try:
         yield details
+        status = str(details.pop("status", "success"))
+        if status not in RUN_STATUSES:
+            raise ValueError(f"unknown pipeline status {status!r}")
     except BaseException as exc:
         status = "failed"
         details["error"] = f"{type(exc).__name__}: {exc}"

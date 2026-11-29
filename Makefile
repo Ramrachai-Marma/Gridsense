@@ -5,7 +5,7 @@ MODELS ?= naive_1d seasonal_naive_7d lgbm_quantiles
 TARGET ?= price
 TUNE ?=
 
-.PHONY: setup lint test migrate up down status up-docker down-docker backfill eda backtest train forecast serve dashboard business
+.PHONY: setup lint test migrate up down status up-docker down-docker backfill eda backtest train forecast serve dashboard business flow
 
 setup:
 	uv sync --python $(PYTHON_VERSION)
@@ -50,6 +50,9 @@ backtest:  ## walk-forward backtest of the baselines, logged to MLflow (needs `m
 
 train:  ## train + register a model (TARGET=price|ren_share; add TUNE=--tune for Optuna)
 	uv run python -m gridsense.models.training --target $(TARGET) $(TUNE)
+
+flow:  ## run one scheduled job by hand: make flow FLOW=ingest|forecast|prices|evaluate|monitor|retrain [FORCE=1]
+	uv run python -m flows.$(FLOW) --manual $(if $(FORCE),--force)
 
 business:  ## cost saving of the champion's recommendations for the reference load (spec 12.3)
 	uv run python -m gridsense.evaluation.business
