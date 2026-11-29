@@ -1,3 +1,10 @@
 # Add patterns of files dvc should ignore, which could improve
 # the performance. Learn more at
 # https://dvc.org/doc/user-guide/dvcignore
+
+# Not data: virtualenv and tool caches (DVC otherwise walks every installed package)
+.venv/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+notebooks/.ipynb_checkpoints/

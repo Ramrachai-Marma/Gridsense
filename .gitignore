@@ -3,12 +3,16 @@
 .env.*
 !.env.example
 
-# Data and experiment artifacts (DVC pointer files for snapshots are tracked)
-data/*
-!data/snapshots/
-data/snapshots/*
-!data/snapshots/*.dvc
-!data/snapshots/.gitignore
+# Data and experiment artifacts. Only the DVC pointer files data/snapshots/*.dvc are tracked.
+# Listed explicitly (no negation rules): DVC's gitignore matcher would otherwise treat all of
+# data/ as ignored and never find the .dvc files. Snapshot folders are listed in
+# data/snapshots/.gitignore, which `dvc add` maintains.
+data/raw/
+data/features/
+data/*.json
+data/*.parquet
+data/*.csv
+
 mlruns/
 mlartifacts/
 
