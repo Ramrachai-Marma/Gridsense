@@ -33,8 +33,8 @@ status:
 	uv run python scripts/local_services.py status
 
 # Same services in Docker (needs Docker Desktop).
-up-docker:
-	docker compose up -d --wait
+up-docker:  ## whole stack in Docker: db, MLflow, migrations, API :8000, dashboard :8501, flows
+	docker compose up -d --build --wait
 
 down-docker:
 	docker compose down

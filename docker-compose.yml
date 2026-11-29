@@ -1,4 +1,6 @@
-# Local services for GridSense. Start with `make up`, stop with `make down`.
+# GridSense stack: PostgreSQL, MLflow, migrations, API, dashboard and flows.
+# Start with `make up-docker`, stop with `make down-docker` (`make up` runs the same services
+# natively without Docker, see scripts/local_services.py).
 # Credentials below are local-development defaults only; override them in .env.
 
 name: gridsense
@@ -48,6 +50,69 @@ services:
       retries: 30
       start_period: 30s
 
+  # one-shot: apply the database migrations, then exit
+  migrate:
+    build: {context: ., dockerfile: docker/flows.Dockerfile}
+    image: gridsense-flows
+    command: ["alembic", "upgrade", "head"]
+    environment: &app-env
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-gridsense}:${POSTGRES_PASSWORD:-gridsense}@db:5432/gridsense
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      GRIDSENSE_ENV: ${GRIDSENSE_ENV:-dev}
+      GRIDSENSE_API_KEY: ${GRIDSENSE_API_KEY:-}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build: {context: ., dockerfile: docker/api.Dockerfile}
+    image: gridsense-api
+    environment: *app-env
+    ports:
+      - "8000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      mlflow:
+        condition: service_healthy
+    restart: unless-stopped
+
+  dashboard:
+    build: {context: ., dockerfile: docker/dashboard.Dockerfile}
+    image: gridsense-dashboard
+    environment:
+      GRIDSENSE_API_URL: http://api:8000
+      GRIDSENSE_API_KEY: ${GRIDSENSE_API_KEY:-}
+    ports:
+      - "8501:8501"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Flows container. Until the Prefect deployment exists (Step 7.1) it keeps running and
+  # jobs are started in it, e.g. `docker compose exec flows python -m gridsense.models.forecast`.
+  flows:
+    build: {context: ., dockerfile: docker/flows.Dockerfile}
+    image: gridsense-flows
+    command: ["sleep", "infinity"]
+    environment: *app-env
+    volumes:
+      - flows-data:/app/data
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      mlflow:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import gridsense.models.forecast, flows.ingest"]
+      interval: 60s
+      timeout: 30s
+      retries: 3
+      start_period: 30s
+    restart: unless-stopped
+
 configs:
   create_mlflow_db:
     content: |
@@ -56,3 +121,4 @@ configs:
 volumes:
   pgdata:
   mlflow-artifacts:
+  flows-data:
