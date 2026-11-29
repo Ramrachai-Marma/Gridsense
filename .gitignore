@@ -1,5 +1,7 @@
 # Secrets
 .env
+.env.*
+!.env.example
 
 # Data and experiment artifacts (DVC pointer files for snapshots are tracked)
 data/*
@@ -34,3 +36,10 @@ htmlcov/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Local database files and dumps (e.g. the one-off copy to Neon)
+*.db
+*.sqlite
+*.sqlite3
+pgdata/
+*.dump
