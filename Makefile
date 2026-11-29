@@ -2,6 +2,8 @@
 PYTHON_VERSION ?= 3.12
 
 MODELS ?= naive_1d seasonal_naive_7d lgbm_quantiles
+TARGET ?= price
+TUNE ?=
 
 .PHONY: setup lint test migrate up down status up-docker down-docker backfill eda backtest train forecast serve dashboard
 
@@ -44,10 +46,10 @@ eda:  ## re-run the exploratory notebook against the local database (needs `make
 	uv run --group notebook jupyter nbconvert --to notebook --execute --inplace notebooks/01_eda.ipynb
 
 backtest:  ## walk-forward backtest of the baselines, logged to MLflow (needs `make up`)
-	uv run python -m gridsense.evaluation.backtest --models $(MODELS)
+	uv run python -m gridsense.evaluation.backtest --target $(TARGET) --models $(MODELS)
 
-train:
-	@echo Not implemented yet - see Step 4.3
+train:  ## train + register a model (TARGET=price|ren_share; add TUNE=--tune for Optuna)
+	uv run python -m gridsense.models.training --target $(TARGET) $(TUNE)
 
 forecast:
 	@echo Not implemented yet - see Step 6.1

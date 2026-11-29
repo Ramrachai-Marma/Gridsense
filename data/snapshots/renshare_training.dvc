@@ -1,0 +1,6 @@
+outs:
+- md5: ad4876ec8b7c4846729bcea886af993f.dir
+  size: 4863953
+  nfiles: 1
+  hash: md5
+  path: renshare_training
