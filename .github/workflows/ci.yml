@@ -97,7 +97,15 @@ jobs:
 
       - name: Logs on failure
         if: failure()
-        run: docker compose logs --no-color
+        run: |
+          docker compose ps -a
+          docker compose logs --no-color
+          # also as annotations (readable on the run page without downloading logs)
+          for svc in $(docker compose ps -a --services); do
+            state=$(docker compose ps -a --format '{{.State}} {{.Status}}' "$svc" | head -1)
+            tail=$(docker compose logs --no-color --tail 25 "$svc" 2>&1 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            echo "::error title=$svc ($state)::$tail"
+          done
 
       - name: Stop
         if: always()
