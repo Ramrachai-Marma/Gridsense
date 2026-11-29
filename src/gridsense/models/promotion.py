@@ -16,7 +16,9 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import io
 import logging
+import sys
 import tempfile
 from datetime import UTC, date, datetime
 from typing import Any
@@ -168,6 +170,9 @@ def main(argv: list[str] | None = None) -> None:
     gate.add_argument("--tests-passed", action="store_true")
     back.add_argument("--reason", default="manual rollback")
     args = parser.parse_args(argv)
+    for stream in (sys.stdout, sys.stderr):  # MLflow prints emoji; Windows consoles are cp1252
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     if args.command == "gate":
         print(decide(args.target, args.version, args.tests_passed))
