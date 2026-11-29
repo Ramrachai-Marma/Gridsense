@@ -68,6 +68,10 @@ python_version = "3.12"
 strict = true
 files = ["src"]
 
+[[tool.mypy.overrides]]
+module = ["shap", "shap.*"]  # no type stubs published
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]

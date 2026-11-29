@@ -36,6 +36,7 @@ from gridsense.config import BacktestConfig, settings
 from gridsense.evaluation.metrics import aggregate, evaluate_day
 from gridsense.models.baselines import BASELINES, day_index, same_slot_reference
 from gridsense.models.calibration import RollingConformal
+from gridsense.system import keep_awake
 from gridsense.timeutils import forecast_cutoff, local_tz, price_available_at
 from gridsense.validation.schemas import TS_UNIT
 
@@ -93,6 +94,24 @@ def with_availability(prices: pd.Series) -> pd.DataFrame:
             "y": prices.to_numpy(dtype=float),
             "delivery_date": delivery.to_numpy(),
             "available_at": delivery.map(known).to_numpy(),
+        },
+        index=index,
+    ).rename_axis("ts_utc")
+
+
+def actuals_with_availability(actuals: pd.Series) -> pd.DataFrame:
+    """Measured actuals (e.g. renewable share) as backtest rows.
+
+    A measured slot is public ``ingestion.actual_generation_lag_minutes`` after it ends, so at
+    the cutoff (D-1 10:00) only the early slots of D-1 are known.
+    """
+    index = pd.DatetimeIndex(actuals.index).as_unit(TS_UNIT)
+    lag = pd.Timedelta(minutes=15 + settings.ingestion.actual_generation_lag_minutes)
+    return pd.DataFrame(
+        {
+            "y": actuals.to_numpy(dtype=float),
+            "delivery_date": index.tz_convert(local_tz()).date,
+            "available_at": index + lag,
         },
         index=index,
     ).rename_axis("ts_utc")
@@ -192,15 +211,40 @@ def load_prices(engine: Engine, bzn: str | None = None) -> pd.Series:
     return pd.Series(df["price_eur_mwh"].to_numpy(dtype=float), index=index, name="y")
 
 
-def log_to_mlflow(result: BacktestResult, test_days: list[date], cfg: BacktestConfig) -> str:
+def load_renewable_share(engine: Engine) -> pd.Series:
+    """Measured renewable share (%) per slot."""
+    query = text(
+        "SELECT ts_utc, share_pct FROM renewable_share WHERE kind = 'actual' ORDER BY ts_utc"
+    )
+    df = pd.read_sql(query, engine)
+    index = pd.DatetimeIndex(pd.to_datetime(df["ts_utc"], utc=True)).as_unit(TS_UNIT)
+    return pd.Series(df["share_pct"].to_numpy(dtype=float), index=index, name="y")
+
+
+TARGETS = ("price", "ren_share")
+
+
+def load_target(engine: Engine, target: str) -> pd.DataFrame:
+    """Backtest rows (y, delivery_date, available_at) of a target."""
+    if target == "price":
+        return with_availability(load_prices(engine))
+    if target == "ren_share":
+        return actuals_with_availability(load_renewable_share(engine))
+    raise ValueError(f"unknown target {target!r}")
+
+
+def log_to_mlflow(
+    result: BacktestResult, test_days: list[date], cfg: BacktestConfig, target: str = "price"
+) -> str:
     """One MLflow run per model: params, aggregate + daily metrics, predictions as Parquet."""
     import mlflow
 
     if settings.mlflow_tracking_uri:
         mlflow.set_tracking_uri(settings.mlflow_tracking_uri)
     mlflow.set_experiment(EXPERIMENT)
-    with mlflow.start_run(run_name=f"{result.model} {test_days[0]}..{test_days[-1]}") as run:
-        mlflow.set_tags({"model": result.model, "target": "price", "kind": result.kind})
+    run_name = f"{target} {result.model} {test_days[0]}..{test_days[-1]}"
+    with mlflow.start_run(run_name=run_name) as run:
+        mlflow.set_tags({"model": result.model, "target": target, "kind": result.kind})
         mlflow.log_params(
             {
                 **result.params,
@@ -232,7 +276,7 @@ def log_to_mlflow(result: BacktestResult, test_days: list[date], cfg: BacktestCo
 
 
 LGBM_MODELS = {"lgbm_p50": (0.5,), "lgbm_quantiles": (0.1, 0.5, 0.9)}
-MODEL_NAMES = [*BASELINES, *LGBM_MODELS]
+MODEL_NAMES = [*BASELINES, *LGBM_MODELS, "provider_renshare"]
 
 
 def feature_table(engine: Engine, first_day: date, last_day: date) -> pd.DataFrame:
@@ -264,6 +308,10 @@ def make_model(name: str, engine: Engine, data: pd.DataFrame, days: list[date]) 
     """Baseline adapter or LightGBM model (which needs the feature table)."""
     if name in BASELINES:
         return BaselineModel(name)
+    if name == "provider_renshare":
+        from gridsense.models.provider import ProviderBenchmark, load_renshare_proxy
+
+        return ProviderBenchmark(load_renshare_proxy(engine))
     from gridsense.models.lgbm import LGBMQuantileModel
 
     table = training_features(engine, data, days[-1])
@@ -284,7 +332,8 @@ def model_params(model: BacktestModel) -> tuple[dict[str, Any], str]:
     from gridsense.models.lgbm import LGBMQuantileModel
 
     if not isinstance(model, LGBMQuantileModel):
-        return {}, "baseline"
+        kind = "benchmark" if model.name == "provider_renshare" else "baseline"
+        return {}, kind
     params: dict[str, Any] = {f"lgbm_{k}": v for k, v in model.params.items()}
     params.update(
         {
@@ -307,6 +356,7 @@ def main() -> None:
     """Command-line entry point: backtest models and log them to MLflow."""
     parser = argparse.ArgumentParser(description="Walk-forward backtest")
     parser.add_argument("--models", nargs="+", default=list(BASELINES), choices=MODEL_NAMES)
+    parser.add_argument("--target", choices=TARGETS, default="price")
     parser.add_argument("--no-mlflow", action="store_true", help="print results only")
     args = parser.parse_args()
     for stream in (sys.stdout, sys.stderr):  # MLflow prints emoji; Windows consoles are cp1252
@@ -318,18 +368,32 @@ def main() -> None:
 
     engine = get_engine()
     cfg = settings.backtest
-    data = with_availability(load_prices(engine))
+    data = load_target(engine, args.target)
     days = select_test_days(data, cfg)
-    log.info("test period %s..%s (%d days)", days[0], days[-1], len(days))
-    for name in args.models:
+    log.info("%s: test period %s..%s (%d days)", args.target, days[0], days[-1], len(days))
+    with keep_awake():
+        run_models(args.models, args.target, args.no_mlflow, engine, data, days)
+
+
+def run_models(
+    names: list[str],
+    target: str,
+    no_mlflow: bool,
+    engine: Engine,
+    data: pd.DataFrame,
+    days: list[date],
+) -> None:
+    """Backtest each model and log it (CLI helper)."""
+    cfg = settings.backtest
+    for name in names:
         model = make_model(name, engine, data, days)
         t0 = time.monotonic()
         result = run_backtest(model, data, days, cfg.retrain_every_days, calibrator_for(model))
         result.params, result.kind = model_params(model)
         shown = {k: round(v, 3) for k, v in result.summary.items()}
         log.info("%s: %s (%.0f s)", name, shown, time.monotonic() - t0)
-        if not args.no_mlflow:
-            run_id = log_to_mlflow(result, days, cfg)
+        if not no_mlflow:
+            run_id = log_to_mlflow(result, days, cfg, target)
             log.info("%s logged to MLflow run %s", name, run_id)
 
 

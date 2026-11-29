@@ -51,8 +51,20 @@ schedules:
   # Local Europe/Berlin times (spec Section 14).
   ingest_forecasts: "09:30"
 model:
-  # Spec 11.3 start parameters (tuned in Step 4.5). subsample needs subsample_freq > 0 in LightGBM.
+  # Optuna-tuned (Step 4.5, 50 trials, tuning-window MAE 19.44 vs 19.81 with the spec 11.3
+  # start values lr 0.03 / 63 leaves / 50 min child / 0.8 / 0.8). subsample needs subsample_freq.
   lgbm_params:
+    n_estimators: 2000
+    learning_rate: 0.011422749372086496
+    num_leaves: 130
+    min_child_samples: 25
+    subsample: 0.575499592798768
+    subsample_freq: 1
+    colsample_bytree: 0.704553887129876
+    reg_lambda: 0.004733702624657376
+    random_state: 42
+  # Renewable-share model (Step 4.6): spec 11.3 start values (price tuning does not transfer).
+  renshare_lgbm_params:
     n_estimators: 2000
     learning_rate: 0.03
     num_leaves: 63

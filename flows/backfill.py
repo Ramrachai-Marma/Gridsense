@@ -41,6 +41,7 @@ from gridsense.ingestion.energy_charts import (
     load_prices,
 )
 from gridsense.ingestion.weather import OpenMeteoClient, load_weather_history
+from gridsense.system import keep_awake
 from gridsense.timeutils import local_day_of
 
 SOURCES = ["prices", "generation", "provider_forecasts", "weather"]
@@ -184,7 +185,8 @@ def main() -> None:
         level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S"
     )
     logging.getLogger("httpx").setLevel(logging.WARNING)
-    backfill(args.start, args.end, args.sources)
+    with keep_awake():
+        backfill(args.start, args.end, args.sources)
 
 
 if __name__ == "__main__":

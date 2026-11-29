@@ -96,6 +96,7 @@ class ModelConfig(BaseModel):
     """LightGBM quantile model settings (spec 11.3 start parameters)."""
 
     lgbm_params: dict[str, float | int]
+    renshare_lgbm_params: dict[str, float | int] = {}
     validation_days: int = 28
     early_stopping_rounds: int = 100
     refit_full_window: bool = True

@@ -1,0 +1,6 @@
+outs:
+- md5: c6ae1f42cf66cdf5dc637bd3017bb092.dir
+  size: 5045421
+  nfiles: 1
+  hash: md5
+  path: price_training
