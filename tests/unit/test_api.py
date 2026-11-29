@@ -455,3 +455,37 @@ def test_recommend_nothing_stored(client: TestClient, store: FakeStore) -> None:
     store.prices = store.prices.iloc[:0]
     r = client.post("/api/v1/recommend", json={**EXAMPLE, "weight_cost": 1.0})
     assert r.status_code == 422 and "no forecast stored yet" in r.json()["detail"]
+
+
+# -------------------------------------------------------------------- start-up (Step 7.4)
+
+
+def test_startup_loads_champions_in_background(client: TestClient) -> None:
+    import time
+
+    for _ in range(50):
+        if app.state.warmup.get("status") == "done":
+            break
+        time.sleep(0.1)
+    assert app.state.warmup["status"] == "done"
+    assert app.state.warmup["loaded"] == {"price": "gridsense-price:7", "ren_share": None}
+
+
+def test_warm_up_never_raises() -> None:
+    class Broken:
+        def info(self, target: str) -> None:
+            raise ConnectionError("registry asleep")
+
+        def backtest_daily(self, target: str) -> None:
+            return None
+
+    loaded = deps.warm_up(Broken())  # type: ignore[arg-type]
+    assert loaded == {"price": "error: ConnectionError", "ren_share": "error: ConnectionError"}
+
+
+def test_startup_can_be_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GRIDSENSE_WARMUP", "0")
+    app.dependency_overrides[deps.get_store] = FakeStore
+    with TestClient(app):
+        assert app.state.warmup == {"status": "disabled"}
+    app.dependency_overrides.clear()

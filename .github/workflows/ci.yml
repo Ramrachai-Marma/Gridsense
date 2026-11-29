@@ -95,6 +95,13 @@ jobs:
           docker compose exec -T flows python -c "import lightgbm, gridsense.models.forecast; print('flows ok')"
           docker images --format '{{.Repository}} {{.Size}}' | grep gridsense
 
+      - name: API listens on $PORT (Render)
+        run: |
+          docker run -d --name port-test -e PORT=9000 -e GRIDSENSE_WARMUP=0 -p 9000:9000 gridsense-api
+          for i in $(seq 1 30); do curl -fsS -o /dev/null http://localhost:9000/docs && break; sleep 2; done
+          curl -fsS -o /dev/null -w "docs on port 9000 -> %{http_code}\n" http://localhost:9000/docs
+          docker rm -f port-test
+
       - name: Logs on failure
         if: failure()
         run: |

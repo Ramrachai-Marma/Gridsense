@@ -307,6 +307,26 @@ class Registry:
         return daily, version
 
 
+def warm_up(
+    registry: Registry, targets: tuple[str, ...] = ("price", "ren_share")
+) -> dict[str, Any]:
+    """Load and cache the champions' version, info and backtest data (API start-up, Step 7.4).
+
+    The API serves forecasts stored by ``forecast_daily``, so it needs the champion's metadata,
+    not the LightGBM model itself (decision #55). Never raises: a sleeping registry is retried
+    on the first request.
+    """
+    loaded: dict[str, Any] = {}
+    for target in targets:
+        try:
+            info = registry.info(target)
+            registry.backtest_daily(target)
+            loaded[target] = info["model_version"] if info else None
+        except Exception as exc:  # noqa: BLE001 - start-up must not fail
+            loaded[target] = f"error: {type(exc).__name__}"
+    return loaded
+
+
 @lru_cache
 def _registry() -> Registry:
     return Registry()

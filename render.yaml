@@ -1,0 +1,28 @@
+# Render Blueprint (Step 7.4): the GridSense API as one free web service, built from
+# docker/api.Dockerfile. Region Frankfurt, next to the Neon database. Secrets are only declared
+# here (sync: false); their values are entered once in the Render dashboard and never committed.
+# Auto-deploy is off: CI triggers a deploy through the deploy hook after the checks pass (7.6).
+services:
+  - type: web
+    name: gridsense-api
+    runtime: docker
+    plan: free
+    region: frankfurt
+    branch: main
+    dockerContext: .
+    dockerfilePath: ./docker/api.Dockerfile
+    healthCheckPath: /api/v1/health
+    autoDeployTrigger: "off"
+    envVars:
+      - key: GRIDSENSE_ENV
+        value: prod
+      - key: DATABASE_URL
+        sync: false
+      - key: MLFLOW_TRACKING_URI
+        sync: false
+      - key: MLFLOW_TRACKING_USERNAME
+        sync: false
+      - key: MLFLOW_TRACKING_PASSWORD
+        sync: false
+      - key: GRIDSENSE_API_KEY
+        sync: false

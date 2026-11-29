@@ -6,7 +6,13 @@ open http://localhost:8000/docs
 
 from __future__ import annotations
 
+import logging
 import math
+import os
+import threading
+import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any, Literal
 
@@ -14,7 +20,14 @@ import pandas as pd
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query
 from fastapi.responses import JSONResponse
 
-from gridsense.api.deps import RegistryDep, Store, StoreDep, require_api_key
+from gridsense.api.deps import (
+    RegistryDep,
+    Store,
+    StoreDep,
+    get_registry,
+    require_api_key,
+    warm_up,
+)
 from gridsense.api.schemas import (
     UNITS,
     DailyMetric,
@@ -35,7 +48,35 @@ from gridsense.timeutils import local_tz
 
 PUBLISHED = "published day-ahead prices"
 
+log = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Start-up: load the champions in a background thread (Render cold start, Step 7.4).
+
+    The port opens at once, so the platform's health check passes while MLflow (DagsHub) and
+    Neon wake up; requests before the warm-up finishes simply load on demand.
+    """
+    app.state.warmup = {"status": "running"}
+    if os.environ.get("GRIDSENSE_WARMUP", "1") != "0":
+        factory = app.dependency_overrides.get(get_registry, get_registry)
+
+        def run() -> None:
+            t0 = time.monotonic()
+            loaded = warm_up(factory())
+            app.state.warmup = {"status": "done", "loaded": loaded,
+                                "seconds": round(time.monotonic() - t0, 1)}  # fmt: skip
+            log.info("champions loaded: %s", app.state.warmup)
+
+        threading.Thread(target=run, name="warm-up", daemon=True).start()
+    else:
+        app.state.warmup = {"status": "disabled"}
+    yield
+
+
 app = FastAPI(
+    lifespan=lifespan,
     title="GridSense API",
     version="1.0.0",
     description="Day-ahead price and renewable-share forecasts for DE-LU (15-minute slots) "

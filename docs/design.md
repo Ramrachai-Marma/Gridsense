@@ -106,3 +106,12 @@ decision and reason are logged as a `promotion` run in `gridsense-backtests` and
 challenger version; a promoted challenger becomes `champion`, the old one `previous_champion`.
 Rollback: `make rollback VERSION=n TARGET=price` or GitHub Actions -> rollback -> Run workflow.
 
+### API on Render (Step 7.4)
+`render.yaml` (Blueprint) defines one free Docker web service `gridsense-api` (Frankfurt) built
+from `docker/api.Dockerfile`, which listens on `$PORT`. Health check `/api/v1/health`;
+auto-deploy off (CI deploys through the deploy hook, Step 7.6). Secrets (`DATABASE_URL`,
+`MLFLOW_TRACKING_URI/USERNAME/PASSWORD`, `GRIDSENSE_API_KEY`) are entered in the Render
+dashboard only. At start-up a background thread loads the champions' version, info and
+backtest data from DagsHub, so the port opens immediately after a cold start (free instances
+sleep after 15 min idle; the first request can take up to a minute).
+

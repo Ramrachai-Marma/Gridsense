@@ -26,8 +26,11 @@ ENV PATH=/app/.venv/bin:$PATH \
     MLFLOW_HTTP_REQUEST_MAX_RETRIES=0 \
     MLFLOW_HTTP_REQUEST_TIMEOUT=5
 USER gridsense
+# Render (and other hosts) pass the port in $PORT; 8000 locally and in docker compose.
+ENV PORT=8000
 EXPOSE 8000
 # /health answers 503 when the database is unreachable -> container turns unhealthy
-HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health', timeout=4)"]
-CMD ["uvicorn", "gridsense.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+    CMD ["python", "-c", "import os, urllib.request; urllib.request.urlopen('http://localhost:%s/api/v1/health' % os.environ['PORT'], timeout=4)"]
+# exec: uvicorn becomes PID 1 and gets SIGTERM directly (graceful shutdown on redeploys)
+CMD ["sh", "-c", "exec uvicorn gridsense.api.main:app --host 0.0.0.0 --port ${PORT} --proxy-headers --forwarded-allow-ips='*'"]
