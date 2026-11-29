@@ -61,4 +61,19 @@ greenness; P50 or P90 risk mode.
 
 ## Operations
 Local: `make up` (PostgreSQL 16 + MLflow, no Docker needed) -> `make migrate` -> `make test`.
-Cloud: Azure Container Apps + Azure PostgreSQL + Blob Storage (Phase 7).
+Cloud: free tiers instead of Azure (decision #51; Azure Container Apps stays the documented
+production option).
+
+### Cloud setup (Step 7.1)
+| Piece | Where | Configured by |
+|---|---|---|
+| Database | Neon Postgres 16, AWS Frankfurt, direct (non-pooled) endpoint | `DATABASE_URL` (GitHub secret / Render env); locally `NEON_DATABASE_URL` in `.env` |
+| MLflow tracking + registry | DagsHub `https://dagshub.com/Ramrachai-Marma/Gridsense.mlflow` | `MLFLOW_TRACKING_URI`, `MLFLOW_TRACKING_USERNAME`, `MLFLOW_TRACKING_PASSWORD` (token) |
+| DVC remote | DagsHub `…/Gridsense.dvc` (`dvc push`) | URL in `.dvc/config`; user/token in the untracked `.dvc/config.local` |
+
+No code path depends on where things run: the same settings names point the code at the local
+services or at the cloud. One-off migration: `scripts/copy_to_neon.py` (alembic upgrade +
+binary COPY + row-count check). Neon keeps only what the code reads from the two big tables
+(4 weather feature variables, wind actuals) to stay well inside the 1 GB free tier; the full
+history stays local and in the DVC snapshots. Both champions were re-trained with MLflow on
+DagsHub (training data read from the local copy to save Neon compute hours).
