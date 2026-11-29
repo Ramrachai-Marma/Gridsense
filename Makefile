@@ -60,5 +60,5 @@ forecast:  ## store tomorrow's forecast of the champions (DATE=YYYY-MM-DD for an
 serve:  ## API on http://localhost:8000 (docs at /docs)
 	uv run uvicorn gridsense.api.main:app --host 127.0.0.1 --port 8000
 
-dashboard:
-	@echo Not implemented yet - see Step 6.3
+dashboard:  ## Streamlit dashboard on http://localhost:8501 (needs `make serve`)
+	uv run streamlit run dashboard/app.py --server.headless true --server.address localhost

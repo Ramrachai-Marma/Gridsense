@@ -48,6 +48,22 @@ class Store:
             return False
         return True
 
+    def pipeline_status(self) -> list[dict[str, Any]]:
+        """Latest run of every flow, plus the link of the last drift report (if any)."""
+        with self.engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    text(
+                        "SELECT DISTINCT ON (flow_name) flow_name, status, started_at, "
+                        "finished_at, "
+                        "details FROM pipeline_runs ORDER BY flow_name, started_at DESC"
+                    )
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
     def latest_forecast(self, target: str, day: date) -> tuple[pd.DataFrame, str, pd.Timestamp]:
         """Slots of the most recent issue for ``day``: (rows, model_version, issue_time).
 

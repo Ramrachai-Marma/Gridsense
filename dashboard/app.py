@@ -1,1 +1,466 @@
-"""Streamlit dashboard. Calls the API only, never the database."""
+"""GridSense Streamlit dashboard (spec Section 16).
+
+It calls the GridSense API only, never the database. The API base URL comes from the
+GRIDSENSE_API_URL environment variable (default http://localhost:8000)::
+
+    uv run streamlit run dashboard/app.py        # or: make dashboard
+"""
+
+from __future__ import annotations
+
+import contextlib
+import os
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import httpx
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
+
+TZ = ZoneInfo("Europe/Berlin")
+API_TIMEOUT_S = 15.0
+WINDOW_HOURS = 4  # "cheapest 4-hour window" on the Tomorrow page
+ATTRIBUTION = (
+    "Data: Bundesnetzagentur | SMARD.de · energy-charts.info (Fraunhofer ISE) · "
+    "Open-Meteo.com (CC BY 4.0). Forecasts are estimates, not trading advice."
+)
+BLUE, BLUE_BAND, GREEN, GREEN_BAND, HIGHLIGHT = (
+    "#1f6feb", "rgba(31,111,235,0.18)", "#1a7f37", "rgba(26,127,55,0.18)", "rgba(255,193,7,0.25)"
+)  # fmt: skip
+
+
+class ApiError(Exception):
+    """The API answered with an error (or could not be reached)."""
+
+    def __init__(self, status: int, detail: str) -> None:
+        super().__init__(f"{status}: {detail}")
+        self.status = status
+        self.detail = detail
+
+
+@dataclass
+class Api:
+    """Thin client for the GridSense API."""
+
+    base_url: str
+    api_key: str = ""
+    transport: httpx.BaseTransport | None = None
+
+    def _client(self) -> httpx.Client:
+        headers = {"X-API-Key": self.api_key} if self.api_key else {}
+        return httpx.Client(base_url=self.base_url.rstrip("/") + "/api/v1", headers=headers,
+                            timeout=API_TIMEOUT_S, transport=self.transport)  # fmt: skip
+
+    def _call(self, method: str, path: str, **kwargs: Any) -> Any:
+        try:
+            with self._client() as client:
+                r = client.request(method, path, **kwargs)
+        except httpx.HTTPError as err:
+            raise ApiError(0, f"API not reachable at {self.base_url} ({err})") from err
+        if r.status_code >= 400:
+            try:
+                detail = r.json().get("detail", r.text)
+            except ValueError:
+                detail = r.text
+            raise ApiError(r.status_code, detail if isinstance(detail, str) else str(detail))
+        return r.json()
+
+    def health(self) -> dict[str, Any]:
+        return dict(self._call("GET", "/health"))
+
+    def forecast(self, day: date, target: str) -> dict[str, Any]:
+        return dict(self._call("GET", "/forecast", params={"date": day.isoformat(),
+                                                           "target": target}))  # fmt: skip
+
+    def recommend(self, request: dict[str, Any]) -> dict[str, Any]:
+        return dict(self._call("POST", "/recommend", json=request))
+
+    def metrics(self, days: int, target: str, source: str) -> dict[str, Any]:
+        params = {"days": days, "target": target, "source": source}
+        return dict(self._call("GET", "/metrics/daily", params=params))
+
+    def model(self, target: str) -> dict[str, Any]:
+        return dict(self._call("GET", "/model", params={"target": target}))
+
+
+def api() -> Api:
+    """Client from the environment (GRIDSENSE_API_URL, GRIDSENSE_API_KEY)."""
+    return Api(os.environ.get("GRIDSENSE_API_URL") or "http://localhost:8000",
+               os.environ.get("GRIDSENSE_API_KEY", ""))  # fmt: skip
+
+
+# ---------------------------------------------------------------------------------- helpers
+
+
+def slots_frame(forecast: dict[str, Any]) -> pd.DataFrame:
+    """Forecast slots as a frame indexed by local start time."""
+    df = pd.DataFrame(forecast["slots"])
+    if df.empty:
+        return pd.DataFrame(columns=["p10", "p50", "p90"])
+    df["start"] = pd.to_datetime(df["start"], utc=True).dt.tz_convert(TZ)
+    return df.set_index("start")[["p10", "p50", "p90"]].astype(float)
+
+
+def day_window(day: date) -> tuple[datetime, datetime]:
+    """Local start and end of a delivery day (DST aware)."""
+    start = datetime.combine(day, datetime.min.time(), tzinfo=TZ)
+    return start, datetime.combine(day + timedelta(days=1), datetime.min.time(), tzinfo=TZ)
+
+
+def cheapest_window_request(day: date) -> dict[str, Any]:
+    """A 1 kW load of WINDOW_HOURS hours inside ``day``: the optimizer finds the cheapest block."""
+    start, end = day_window(day)
+    return {"energy_kwh": float(WINDOW_HOURS), "power_kw": 1.0,
+            "earliest_start": start.isoformat(), "latest_end": end.isoformat(),
+            "weight_cost": 1.0, "risk_mode": "p50"}  # fmt: skip
+
+
+def fmt_time(value: str | datetime) -> str:
+    """'14:30' style local time."""
+    ts = pd.Timestamp(value).tz_convert(TZ)
+    return f"{ts:%H:%M}"
+
+
+def band_figure(
+    df: pd.DataFrame, title: str, unit: str, line: str, band: str,
+    window: tuple[str, str] | None = None,
+) -> go.Figure:  # fmt: skip
+    """P50 line with a P10-P90 band, optionally a highlighted window."""
+    fig = go.Figure()
+    x = df.index
+    fig.add_trace(go.Scatter(x=x, y=df["p90"], mode="lines", line={"width": 0},
+                             hoverinfo="skip", showlegend=False))  # fmt: skip
+    fig.add_trace(go.Scatter(x=x, y=df["p10"], mode="lines", line={"width": 0}, fill="tonexty",
+                             fillcolor=band, name="P10-P90", hoverinfo="skip"))  # fmt: skip
+    fig.add_trace(go.Scatter(
+        x=x, y=df["p50"], mode="lines", line={"color": line, "width": 2.5, "shape": "hv"},
+        name="P50", customdata=df[["p10", "p90"]].to_numpy(),
+        hovertemplate="%{x|%H:%M}  P50 %{y:.1f}<br>P10 %{customdata[0]:.1f} · "
+        "P90 %{customdata[1]:.1f}<extra></extra>",
+    ))  # fmt: skip
+    if window is not None:
+        fig.add_vrect(x0=window[0], x1=window[1], fillcolor=HIGHLIGHT, line_width=0,
+                      annotation_text=f"cheapest {WINDOW_HOURS} h",
+                      annotation_position="top left")  # fmt: skip
+    fig.update_layout(
+        title=title, height=360, margin={"l": 10, "r": 10, "t": 50, "b": 10},
+        yaxis_title=unit, hovermode="x unified",
+        legend={"orientation": "h", "y": 1.02, "x": 1, "xanchor": "right", "yanchor": "bottom"},
+    )  # fmt: skip
+    fig.update_xaxes(tickformat="%H:%M", dtick=3 * 3600 * 1000)
+    return fig
+
+
+def footer() -> None:
+    """Data attribution (shown on every page)."""
+    st.divider()
+    st.caption(ATTRIBUTION)
+
+
+def show_error(err: ApiError) -> None:
+    if err.status == 404:
+        st.info(err.detail)
+    else:
+        st.error(err.detail)
+
+
+# ------------------------------------------------------------------------------------ pages
+
+
+def tomorrow_page(client: Api | None = None) -> None:
+    """Page 1: tomorrow's price and renewable share, cheapest 4-hour window, model version."""
+    client = client or api()
+    st.title("Tomorrow")
+    default = datetime.now(TZ).date() + timedelta(days=1)
+    day = st.date_input("Delivery day", value=default, format="YYYY-MM-DD")
+    try:
+        price = client.forecast(day, "price")
+    except ApiError as err:
+        show_error(err)
+        footer()
+        return
+    prices = slots_frame(price)
+    window: tuple[str, str] | None = None
+    cheapest: dict[str, Any] | None = None
+    try:
+        cheapest = client.recommend(cheapest_window_request(day))
+        window = (cheapest["recommended_start"], cheapest["recommended_end"])
+    except ApiError as err:
+        st.warning(f"Cheapest window not available: {err.detail}")
+
+    cols = st.columns(4)
+    cols[0].metric("Average price", f"{prices['p50'].mean():.1f} €/MWh")
+    cols[1].metric("Lowest slot", f"{prices['p50'].min():.1f} €/MWh",
+                   help=f"at {fmt_time(prices['p50'].idxmin())}")  # fmt: skip
+    cols[2].metric("Highest slot", f"{prices['p50'].max():.1f} €/MWh",
+                   help=f"at {fmt_time(prices['p50'].idxmax())}")  # fmt: skip
+    if cheapest is not None:
+        avg = cheapest["expected_cost_eur"] * 1000 / WINDOW_HOURS  # 1 kW -> EUR/MWh
+        cols[3].metric(f"Cheapest {WINDOW_HOURS} h",
+                       f"{fmt_time(window[0])}–{fmt_time(window[1])}",  # type: ignore[index]
+                       f"{avg:.1f} €/MWh on average", delta_color="off")  # fmt: skip
+
+    st.plotly_chart(band_figure(prices, f"Day-ahead price DE-LU, {day:%a %d %b %Y}",
+                                price["unit"], BLUE, BLUE_BAND, window),
+                    width="stretch")  # fmt: skip
+    try:
+        share = client.forecast(day, "ren_share")
+        st.plotly_chart(band_figure(slots_frame(share), "Renewable share of load", "%",
+                                    GREEN, GREEN_BAND, window),
+                        width="stretch")  # fmt: skip
+        share_version = share["model_version"]
+    except ApiError as err:
+        show_error(err)
+        share_version = "—"
+    issued = pd.Timestamp(price["issue_time"]).tz_convert(TZ)
+    st.caption(f"Last updated {issued:%Y-%m-%d %H:%M} (forecast cutoff) · price model "
+               f"`{price['model_version']}` · renewable-share model `{share_version}`")  # fmt: skip
+    footer()
+
+
+def default_plan(now: datetime | None = None) -> tuple[datetime, datetime]:
+    """Reference window: tonight 18:00 (or the next slot if later) to tomorrow 07:00."""
+    now = (now or datetime.now(TZ)).astimezone(TZ)
+    evening = now.replace(hour=18, minute=0, second=0, microsecond=0)
+    start = max(evening, pd.Timestamp(now).ceil("15min").to_pydatetime())
+    end = datetime.combine(now.date() + timedelta(days=1), datetime.min.time(), tzinfo=TZ)
+    return start, end.replace(hour=7)
+
+
+def window_prices(client: Api, start: datetime, end: datetime) -> pd.DataFrame:
+    """Stored price forecasts of every delivery day the window touches."""
+    frames = []
+    day = start.date()
+    while day <= end.date():
+        with contextlib.suppress(ApiError):
+            frames.append(slots_frame(client.forecast(day, "price")))
+        day += timedelta(days=1)
+    if not frames:
+        return pd.DataFrame(columns=["p10", "p50", "p90"])
+    df = pd.concat(frames)
+    return df[(df.index >= pd.Timestamp(start)) & (df.index < pd.Timestamp(end))]
+
+
+def plan_page(client: Api | None = None) -> None:
+    """Page 2: form for a load request; shows the recommendation, saving and cost range."""
+    client = client or api()
+    st.title("Plan a load")
+    st.write("When should a flexible load run? GridSense searches every start time in your "
+             "window and weighs cost against the share of renewable power.")  # fmt: skip
+    start0, end0 = default_plan()
+    with st.form("plan"):
+        c1, c2 = st.columns(2)
+        energy = c1.number_input("Energy (kWh)", min_value=0.25, value=44.0, step=1.0)
+        power = c2.number_input("Power (kW)", min_value=0.1, value=11.0, step=0.5)
+        c3, c4, c5, c6 = st.columns(4)
+        d_start = c3.date_input("Earliest start", value=start0.date(), format="YYYY-MM-DD")
+        t_start = c4.time_input("at", value=start0.time(), step=900)
+        d_end = c5.date_input("Latest end", value=end0.date(), format="YYYY-MM-DD")
+        t_end = c6.time_input("at ", value=end0.time(), step=900)
+        weight = st.slider("Cost ↔ green", 0.0, 1.0, 0.8, 0.05,
+                           help="1 = cheapest only, 0 = greenest only")  # fmt: skip
+        risk = st.radio("Plan on", ["p50", "p90"], horizontal=True,
+                        format_func=lambda m: {"p50": "expected price (P50)",
+                                               "p90": "cautious price (P90)"}[m])  # fmt: skip
+        submitted = st.form_submit_button("Find the best time", type="primary")
+    if not submitted:
+        footer()
+        return
+    start = datetime.combine(d_start, t_start, tzinfo=TZ)
+    end = datetime.combine(d_end, t_end, tzinfo=TZ)
+    request = {"energy_kwh": energy, "power_kw": power, "earliest_start": start.isoformat(),
+               "latest_end": end.isoformat(), "weight_cost": weight, "risk_mode": risk}  # fmt: skip
+    try:
+        rec = client.recommend(request)
+    except ApiError as err:
+        st.error(err.detail)
+        footer()
+        return
+    st.success(f"Start at **{pd.Timestamp(rec['recommended_start']):%a %H:%M}**, finished by "
+               f"{pd.Timestamp(rec['recommended_end']):%a %H:%M}")  # fmt: skip
+    cols = st.columns(4)
+    cols[0].metric("Expected cost", f"€{rec['expected_cost_eur']:.2f}")
+    pct = rec["expected_saving_pct"]
+    cols[1].metric("Saving vs. starting now", f"€{rec['expected_saving_eur']:.2f}",
+                   f"{pct:.1f} %" if pct is not None else None)  # fmt: skip
+    cost_range = rec["cost_range_p10_p90_eur"]
+    cols[2].metric(
+        "Cost range P10–P90", f"€{cost_range[0]:.2f} – €{cost_range[1]:.2f}" if cost_range else "—"
+    )
+    share = rec["mean_renewable_share_pct"]
+    cols[3].metric("Renewable share", f"{share:.1f} %" if share is not None else "—")
+    st.caption(f"Cost if started at {start:%a %H:%M}: €{rec['cost_if_start_now_eur']:.2f} · "
+               f"{rec['n_slots']} slots of 15 min · {rec['known_price_slots']} of them at "
+               f"published prices · model `{rec['model_version']}`")  # fmt: skip
+    prices = window_prices(client, start, end)
+    if len(prices):
+        window = (rec["recommended_start"], rec["recommended_end"])
+        fig = band_figure(prices, "Price forecast in your window", "EUR/MWh", BLUE, BLUE_BAND,
+                          window)  # fmt: skip
+        fig.update_xaxes(tickformat="%a %H:%M")
+        fig.layout.shapes[0].update(fillcolor="rgba(26,127,55,0.25)")
+        fig.layout.annotations[0].update(text="recommended")
+        st.plotly_chart(fig, width="stretch")
+    footer()
+
+
+def performance_page(client: Api | None = None) -> None:
+    """Page 3: daily MAE vs. baseline, coverage over time, cumulative simulated saving."""
+    client = client or api()
+    st.title("Performance")
+    c1, c2 = st.columns(2)
+    target = c1.selectbox("Target", ["price", "ren_share"],
+                          format_func=lambda t: {"price": "Price",
+                                                 "ren_share": "Renewable share"}[t])  # fmt: skip
+    days = c2.slider("Days", 7, 180, 90)
+    try:
+        data = client.metrics(days, target, "live")
+        if not data["days"]:
+            data = client.metrics(days, target, "backtest")
+            st.info("No live evaluations stored yet (the daily evaluation flow fills them). "
+                    "Showing the champion's walk-forward backtest instead: every day was "
+                    "forecast with only the data available at its cutoff.")  # fmt: skip
+    except ApiError as err:
+        show_error(err)
+        footer()
+        return
+    df = pd.DataFrame(data["days"])
+    if df.empty:
+        st.info("No metrics yet.")
+        footer()
+        return
+    df["delivery_date"] = pd.to_datetime(df["delivery_date"])
+    unit = "EUR/MWh" if target == "price" else "points"
+    cols = st.columns(4)
+    cols[0].metric("MAE", f"{df['mae'].mean():.2f} {unit}")
+    cols[1].metric("Baseline MAE", f"{df['baseline_mae'].mean():.2f} {unit}",
+                   help="seasonal naive: same slot one week earlier")  # fmt: skip
+    cols[2].metric("Skill", f"{1 - df['mae'].mean() / df['baseline_mae'].mean():.2f}")
+    cols[3].metric("Coverage P10–P90", f"{df['coverage_p10_p90'].mean():.1%}", "target 80 %",
+                   delta_color="off")  # fmt: skip
+
+    mae = go.Figure()
+    mae.add_trace(go.Scatter(x=df["delivery_date"], y=df["mae"], name="GridSense",
+                             line={"color": BLUE, "width": 2}))  # fmt: skip
+    mae.add_trace(go.Scatter(x=df["delivery_date"], y=df["baseline_mae"],
+                             name="Baseline (same slot last week)",
+                             line={"color": "#8c959f", "dash": "dot"}))  # fmt: skip
+    mae.update_layout(title="Daily MAE", yaxis_title=unit, height=320, hovermode="x unified",
+                      margin={"l": 10, "r": 10, "t": 50, "b": 10})  # fmt: skip
+    st.plotly_chart(mae, width="stretch")
+
+    cov = go.Figure()
+    rolling = df["coverage_p10_p90"].rolling(7, min_periods=1).mean()
+    cov.add_trace(go.Bar(x=df["delivery_date"], y=df["coverage_p10_p90"], name="daily",
+                         marker_color="rgba(31,111,235,0.35)"))  # fmt: skip
+    cov.add_trace(go.Scatter(x=df["delivery_date"], y=rolling, name="7-day mean",
+                             line={"color": BLUE, "width": 2}))  # fmt: skip
+    cov.add_hline(y=0.8, line_dash="dash", line_color="#cf222e", annotation_text="target 80 %")
+    cov.update_layout(title="Share of actuals inside P10–P90", yaxis_tickformat=".0%",
+                      height=320, hovermode="x unified",
+                      margin={"l": 10, "r": 10, "t": 50, "b": 10})  # fmt: skip
+    st.plotly_chart(cov, width="stretch")
+
+    if "saving_eur" in df and df["saving_eur"].notna().any():
+        saving = df["saving_eur"].fillna(0).cumsum()
+        fig = go.Figure(go.Scatter(x=df["delivery_date"], y=saving, fill="tozeroy",
+                                   line={"color": GREEN, "width": 2},
+                                   fillcolor=GREEN_BAND, name="cumulative saving"))  # fmt: skip
+        fig.update_layout(title="Cumulative simulated saving: 44 kWh EV charge each night "
+                          "(18:00–07:00) at the recommended time vs. starting at 18:00",
+                          yaxis_title="EUR", height=320,
+                          margin={"l": 10, "r": 10, "t": 50, "b": 10})  # fmt: skip
+        st.plotly_chart(fig, width="stretch")
+        st.caption(f"€{saving.iloc[-1]:.2f} over {len(df)} days "
+                   f"(€{df['saving_eur'].mean():.2f} per charge)")  # fmt: skip
+    st.caption(f"Source: {data['source']} · model `{df['model_version'].iloc[-1]}`")
+    footer()
+
+
+def model_page(client: Api | None = None) -> None:
+    """Page 4: champion info, SHAP drivers, drift report, pipeline status, data attribution."""
+    client = client or api()
+    st.title("Model & data")
+    for target, label in (("price", "Price model"), ("ren_share", "Renewable-share model")):
+        st.subheader(label)
+        try:
+            info = client.model(target)
+        except ApiError as err:
+            show_error(err)
+            continue
+        m = info["backtest_metrics"]
+        cols = st.columns(4)
+        cols[0].metric("Champion", info["model_version"])
+        cols[1].metric("Trained", f"{pd.Timestamp(info['trained_at']).tz_convert(TZ):%Y-%m-%d}")
+        cols[2].metric("Backtest MAE", f"{m.get('mae', float('nan')):.2f}")
+        cols[3].metric("Coverage P10–P90", f"{m.get('coverage_p10_p90', float('nan')):.1%}")
+        drivers = pd.DataFrame(info["top_drivers"])
+        if len(drivers):
+            drivers = drivers.iloc[::-1]
+            fig = go.Figure(go.Bar(x=drivers["mean_abs_shap"], y=drivers["feature"],
+                                   orientation="h", marker_color=BLUE))  # fmt: skip
+            fig.update_layout(title="Top drivers (mean |SHAP| of the P50 model)", height=330,
+                              margin={"l": 10, "r": 10, "t": 50, "b": 10})  # fmt: skip
+            st.plotly_chart(fig, width="stretch")
+        with st.expander(f"Details: {len(info['features'])} features, lineage"):
+            st.write(
+                f"Training data {info['train_window'][0]} to {info['train_window'][1]}; "
+                f"backtest {info['backtest_window'][0]} to {info['backtest_window'][1]}."
+            )
+            st.write(", ".join(f"`{f}`" for f in info["features"]))
+            st.caption(f"feature version {info['feature_version']} · git `{info['git_sha']}` · "
+                       f"config `{info['config_hash']}` · DVC `{info['dvc_snapshot_id']}` · "
+                       f"MLflow run `{info['run_id']}`")  # fmt: skip
+
+    st.subheader("Pipelines")
+    try:
+        health = client.health()
+    except ApiError as err:
+        st.error(err.detail)
+        footer()
+        return
+    runs = pd.DataFrame(health.get("pipelines", []))
+    if len(runs):
+        for col in ("started_at", "finished_at"):
+            runs[col] = pd.to_datetime(runs[col], utc=True).dt.tz_convert(TZ).dt.strftime(
+                "%Y-%m-%d %H:%M")  # fmt: skip
+        runs["status"] = runs["status"].map(lambda s: ("✅ " if s == "success" else "❌ ") + s)
+        st.dataframe(runs.rename(columns={"flow_name": "flow", "started_at": "started",
+                                          "finished_at": "finished"}),
+                     hide_index=True, width="stretch")  # fmt: skip
+    else:
+        st.info("No pipeline runs recorded yet.")
+    drift = health.get("drift_report")
+    st.markdown(
+        f"**Last drift report:** [open]({drift})"
+        if drift
+        else "**Last drift report:** none yet (the monitoring flow creates it)."
+    )
+    st.caption(f"API {health['status']} · database {health['database']}")
+
+    st.subheader("Data sources")
+    st.markdown(
+        "- Day-ahead prices and generation: **Bundesnetzagentur | SMARD.de** (CC BY 4.0) "
+        "and **energy-charts.info** (Fraunhofer ISE)\n"
+        "- Weather forecasts: **Open-Meteo.com** (CC BY 4.0)"
+    )
+    footer()
+
+
+def main() -> None:
+    """Page router."""
+    st.set_page_config(page_title="GridSense", page_icon="⚡", layout="wide")
+    pages = [
+        st.Page(tomorrow_page, title="Tomorrow", icon="📈", default=True),
+        st.Page(plan_page, title="Plan a load", icon="🔌"),
+        st.Page(performance_page, title="Performance", icon="🎯"),
+        st.Page(model_page, title="Model & data", icon="🧠"),
+    ]
+    st.navigation(pages).run()
+
+
+if __name__ == "__main__":
+    main()

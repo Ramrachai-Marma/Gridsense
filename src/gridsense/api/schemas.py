@@ -18,13 +18,24 @@ class Target(StrEnum):
 UNITS = {Target.price: "EUR/MWh", Target.ren_share: "%"}
 
 
+class PipelineRun(BaseModel):
+    """Latest run of one flow (``pipeline_runs``)."""
+
+    flow_name: str
+    status: str
+    started_at: datetime
+    finished_at: datetime | None
+
+
 class Health(BaseModel):
-    """Liveness, database check and champion versions."""
+    """Liveness, database check, champion versions and the latest pipeline runs."""
 
     status: str = Field(description='"ok" or "degraded" (database unreachable)')
     database: str
     champion: dict[str, str | None]
     time: datetime
+    pipelines: list[PipelineRun] = Field(default_factory=list)
+    drift_report: str | None = Field(default=None, description="link to the last drift report")
 
 
 class Slot(BaseModel):

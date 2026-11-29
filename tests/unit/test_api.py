@@ -57,6 +57,15 @@ class FakeStore:
     def ping(self) -> bool:
         return self.up
 
+    def pipeline_status(self) -> list[dict[str, Any]]:
+        t = datetime(2026, 11, 30, 9, tzinfo=UTC)
+        return [
+            {"flow_name": "forecast", "status": "success", "started_at": t, "finished_at": t,
+             "details": {}},
+            {"flow_name": "monitor", "status": "failed", "started_at": t, "finished_at": None,
+             "details": {"report_url": "https://example.org/drift.html"}},
+        ]  # fmt: skip
+
     def latest_forecast(self, target: str, day: date) -> tuple[pd.DataFrame, str, pd.Timestamp]:
         self.calls.append((target, day))
         if day != DAY:
@@ -152,6 +161,8 @@ def test_health_ok(client: TestClient) -> None:
     assert body["status"] == "ok" and body["database"] == "ok"
     assert body["champion"] == {"price": "gridsense-price:7", "ren_share": None}
     assert body["time"][-6:] in ("+01:00", "+02:00")  # ISO 8601 with local offset
+    assert [p["status"] for p in body["pipelines"]] == ["success", "failed"]
+    assert body["drift_report"] == "https://example.org/drift.html"
 
 
 def test_health_degraded_when_db_down(client: TestClient, store: FakeStore) -> None:

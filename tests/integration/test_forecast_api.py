@@ -33,7 +33,7 @@ class Constant:
 
 @pytest.fixture
 def engine(migrated_engine: Engine) -> Iterator[Engine]:
-    tables = "TRUNCATE predictions, prices, renewable_share"
+    tables = "TRUNCATE predictions, prices, renewable_share, pipeline_runs"
     with migrated_engine.begin() as conn:
         conn.execute(text(tables))
     yield migrated_engine
@@ -134,3 +134,9 @@ def test_store_reads_recommend_inputs(engine: Engine) -> None:
     assert store.evaluation_daily("price", DAY).empty
     assert store.latest_slot("price") == slots[-1]
     assert store.latest_slot("ren_share") is None
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO pipeline_runs (flow_name, started_at, status, details) "
+                          "VALUES ('forecast', now(), 'success', '{}'), "
+                          "('forecast', now() - interval '1 day', 'failed', '{}')"))  # fmt: skip
+    runs = store.pipeline_status()
+    assert [(r["flow_name"], r["status"]) for r in runs] == [("forecast", "success")]

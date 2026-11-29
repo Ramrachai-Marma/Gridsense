@@ -23,6 +23,7 @@ from gridsense.api.schemas import (
     Forecast,
     Health,
     ModelInfo,
+    PipelineRun,
     RecommendResponse,
     Slot,
     Target,
@@ -52,13 +53,18 @@ def _num(value: float | None, digits: int = 3) -> float | None:
 
 @router.get("/health", response_model=Health, responses={503: {"model": Health}})
 def health(store: StoreDep, registry: RegistryDep) -> Health | JSONResponse:
-    """Liveness + database check + champion model versions."""
+    """Liveness + database check + champion model versions + latest pipeline runs."""
     db_ok = store.ping()
+    runs = store.pipeline_status() if db_ok else []
+    reports = [(r["started_at"], (r.get("details") or {}).get("report_url")) for r in runs]
+    drift = max((r for r in reports if r[1]), default=(None, None))[1]
     body = Health(
         status="ok" if db_ok else "degraded",
         database="ok" if db_ok else "unreachable",
         champion={t.value: registry.champion(t.value) for t in Target},
         time=datetime.now(UTC).astimezone(local_tz()),
+        pipelines=[PipelineRun(**{k: r[k] for k in PipelineRun.model_fields}) for r in runs],
+        drift_report=drift,
     )
     if not db_ok:
         return JSONResponse(status_code=503, content=body.model_dump(mode="json"))
