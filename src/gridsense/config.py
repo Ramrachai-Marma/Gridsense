@@ -253,6 +253,7 @@ class Settings(BaseSettings):
         Hosted Postgres (Neon, Render) hands out ``postgresql://...``; SQLAlchemy would then
         look for psycopg2, which is not installed (decision #53).
         """
+        url = url.strip().strip("'\"")  # pasted secrets often carry a newline or quotes
         for prefix in ("postgresql://", "postgres://"):
             if url.startswith(prefix):
                 return "postgresql+psycopg://" + url[len(prefix) :]

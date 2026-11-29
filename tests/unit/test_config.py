@@ -74,6 +74,7 @@ def test_missing_env_file_is_empty(tmp_path: Path) -> None:
         ("postgres://u:p@h/db", "postgresql+psycopg://u:p@h/db"),
         ("postgresql+psycopg://u:p@h/db", "postgresql+psycopg://u:p@h/db"),
         ("", ""),
+        (' "postgresql://u:p@h/db"\n', "postgresql+psycopg://u:p@h/db"),
     ],
 )
 def test_database_url_uses_psycopg3(
