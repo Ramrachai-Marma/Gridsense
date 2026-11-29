@@ -52,6 +52,10 @@ notebook = [
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.uv]
+# The repo lives in OneDrive, where hard links from uv's cache fail (os error 396).
+link-mode = "copy"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/gridsense"]
 

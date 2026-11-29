@@ -54,11 +54,11 @@ train:  ## train + register a model (TARGET=price|ren_share; add TUNE=--tune for
 business:  ## cost saving of the champion's recommendations for the reference load (spec 12.3)
 	uv run python -m gridsense.evaluation.business
 
-forecast:
-	@echo Not implemented yet - see Step 6.1
+forecast:  ## store tomorrow's forecast of the champions (DATE=YYYY-MM-DD for another day)
+	uv run python -m gridsense.models.forecast $(if $(DATE),--date $(DATE))
 
-serve:
-	@echo Not implemented yet - see Step 6.1
+serve:  ## API on http://localhost:8000 (docs at /docs)
+	uv run uvicorn gridsense.api.main:app --host 127.0.0.1 --port 8000
 
 dashboard:
 	@echo Not implemented yet - see Step 6.3

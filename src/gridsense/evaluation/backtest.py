@@ -93,7 +93,8 @@ def with_availability(prices: pd.Series) -> pd.DataFrame:
         {
             "y": prices.to_numpy(dtype=float),
             "delivery_date": delivery.to_numpy(),
-            "available_at": delivery.map(known).to_numpy(),
+            # utc=True keeps the dtype when there are no prices at all
+            "available_at": pd.to_datetime(delivery.map(known).to_numpy(), utc=True),
         },
         index=index,
     ).rename_axis("ts_utc")
@@ -207,7 +208,7 @@ def load_prices(engine: Engine, bzn: str | None = None) -> pd.Series:
     """All stored prices of the bidding zone, indexed by UTC slot start."""
     query = text("SELECT ts_utc, price_eur_mwh FROM prices WHERE bzn = :bzn ORDER BY ts_utc")
     df = pd.read_sql(query, engine, params={"bzn": bzn or settings.market.bzn})
-    index = pd.DatetimeIndex(df["ts_utc"]).tz_convert("UTC").as_unit(TS_UNIT)
+    index = pd.DatetimeIndex(pd.to_datetime(df["ts_utc"], utc=True)).as_unit(TS_UNIT)
     return pd.Series(df["price_eur_mwh"].to_numpy(dtype=float), index=index, name="y")
 
 

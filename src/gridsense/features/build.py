@@ -197,7 +197,10 @@ def price_inputs(prices: pd.DataFrame) -> pd.DataFrame:
         },
         index=index,
     )
-    out["available_at"] = pd.DatetimeIndex(out["available_at"]).as_unit(TS_UNIT)
+    # utc=True: an empty table would otherwise give a tz-naive column
+    out["available_at"] = pd.DatetimeIndex(pd.to_datetime(out["available_at"], utc=True)).as_unit(
+        TS_UNIT
+    )
     return out.rename_axis("ts_utc").sort_index()
 
 

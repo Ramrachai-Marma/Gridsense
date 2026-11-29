@@ -19,6 +19,7 @@ import time
 import urllib.request
 import zipfile
 from pathlib import Path
+from typing import IO, Any
 
 PG_VERSION = "16.16-1"
 PG_ZIP_URL = (
@@ -31,6 +32,7 @@ MLFLOW_PORT = int(os.environ.get("MLFLOW_PORT", "5000"))
 IS_WINDOWS = os.name == "nt"
 # Never open console windows (the daily job runs without a console).
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+BREAKAWAY_FROM_JOB = 0x01000000  # CREATE_BREAKAWAY_FROM_JOB
 
 
 def home() -> Path:
@@ -201,17 +203,7 @@ def mlflow_up() -> None:
         "1",
     ]
     log = open(home() / "mlflow.log", "a")  # noqa: SIM115 - handle owned by the child
-    flags = 0
-    if IS_WINDOWS:
-        flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS  # type: ignore[attr-defined]
-    proc = subprocess.Popen(
-        cmd,
-        stdout=log,
-        stderr=log,
-        stdin=subprocess.DEVNULL,
-        creationflags=flags,
-        start_new_session=not IS_WINDOWS,
-    )
+    proc = _spawn_background(cmd, log)
     (home() / "mlflow.pid").write_text(str(proc.pid))
     for _ in range(180):
         if mlflow_healthy():
@@ -221,6 +213,26 @@ def mlflow_up() -> None:
             break
         time.sleep(1)
     raise SystemExit(f"MLflow did not start, see {home() / 'mlflow.log'}")
+
+
+def _spawn_background(cmd: list[str], log: IO[str]) -> subprocess.Popen[str]:
+    """Start a long-lived server that survives the terminal (and tool session) it came from.
+
+    Windows: a hidden console of its own (CREATE_NO_WINDOW) rather than DETACHED_PROCESS. A
+    detached MLflow made its uvicorn worker open a fresh console, and closing that console
+    killed the worker with STATUS_CONTROL_C_EXIT. CREATE_BREAKAWAY_FROM_JOB keeps it alive
+    when the launching shell's job object is closed. Without breakaway rights it is retried
+    without that flag.
+    """
+    kwargs: dict[str, Any] = {"stdout": log, "stderr": log, "stdin": subprocess.DEVNULL,
+                              "text": True}  # fmt: skip
+    if not IS_WINDOWS:
+        return subprocess.Popen(cmd, start_new_session=True, **kwargs)
+    base = subprocess.CREATE_NEW_PROCESS_GROUP | NO_WINDOW
+    try:
+        return subprocess.Popen(cmd, creationflags=base | BREAKAWAY_FROM_JOB, **kwargs)
+    except PermissionError:
+        return subprocess.Popen(cmd, creationflags=base, **kwargs)
 
 
 def mlflow_down() -> None:
