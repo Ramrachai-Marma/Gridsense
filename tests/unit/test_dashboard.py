@@ -9,6 +9,7 @@ from __future__ import annotations
 import sys
 from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -133,13 +134,13 @@ def test_cheapest_window_request_is_dst_aware() -> None:
 def test_api_client_errors() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/health"):
-            return httpx.Response(503, text="down")
+            return httpx.Response(500, text="down")
         return httpx.Response(422, json={"detail": [{"msg": "bad"}]})
 
     client = dashboard.Api("http://x", api_key="k", transport=httpx.MockTransport(handler))
     with pytest.raises(dashboard.ApiError) as err:
         client.health()
-    assert err.value.status == 503 and err.value.detail == "down"
+    assert err.value.status == 500 and err.value.detail == "down"
     with pytest.raises(dashboard.ApiError, match="bad"):
         client.metrics(7, "price", "live")
 
@@ -156,3 +157,81 @@ def test_api_reads_url_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("GRIDSENSE_API_URL")
     assert dashboard.api().base_url == "http://localhost:8000"
     assert datetime.now(UTC)  # module imports cleanly outside Streamlit
+
+
+# ------------------------------------------------------ Streamlit Community Cloud (Step 7.5)
+
+
+def test_requirements_match_uv_lock() -> None:
+    import tomllib
+
+    lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
+    locked = {p["name"]: p["version"] for p in lock["package"]}
+    lines = (ROOT / "dashboard" / "requirements.txt").read_text(encoding="utf-8").splitlines()
+    pins = dict(line.split("==") for line in lines if line and not line.startswith("#"))
+    assert set(pins) == {"streamlit", "plotly", "httpx", "pandas"}
+    assert pins == {name: locked[name] for name in pins}
+
+
+def test_setting_prefers_streamlit_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GRIDSENSE_API_URL", "http://from-env:8000")
+    assert dashboard.setting("GRIDSENSE_API_URL") == "http://from-env:8000"  # no secrets file
+    monkeypatch.setattr(dashboard.st, "secrets", {"GRIDSENSE_API_URL": "https://x.onrender.com"})
+    assert dashboard.setting("GRIDSENSE_API_URL") == "https://x.onrender.com"
+    monkeypatch.delenv("GRIDSENSE_API_URL")
+    monkeypatch.setattr(dashboard.st, "secrets", {})
+    assert (
+        dashboard.setting("GRIDSENSE_API_URL", "http://localhost:8000") == "http://localhost:8000"
+    )
+
+
+def sleepy_api(cold_answers: list[httpx.Response | Exception]) -> tuple[dashboard.Api, list]:
+    """Client whose first answers come from ``cold_answers``, then the real health JSON."""
+    events: list[Any] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if cold_answers:
+            answer = cold_answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        return httpx.Response(200, json={"status": "ok"})
+
+    client = dashboard.Api("http://x", transport=httpx.MockTransport(handler), retry_s=0.01,
+                           wake_timeout_s=5, on_wait=lambda s: events.append("wait"),
+                           on_ready=lambda: events.append("ready"))  # fmt: skip
+    return client, events
+
+
+def test_cold_api_is_retried_with_notice() -> None:
+    client, events = sleepy_api([
+        httpx.ConnectError("refused"),
+        httpx.Response(502, text="<html>Bad gateway</html>"),
+        httpx.Response(503, text="Service Unavailable"),
+    ])  # fmt: skip
+    assert client.health() == {"status": "ok"}
+    assert events == ["wait", "wait", "wait", "ready"]
+
+
+def test_api_own_503_is_not_mistaken_for_a_cold_start() -> None:
+    body = {"status": "degraded", "database": "unreachable"}
+    client, events = sleepy_api([httpx.Response(503, json=body)])
+    with pytest.raises(dashboard.ApiError) as err:
+        client.health()
+    assert err.value.status == 503 and events == []
+
+
+def test_gives_up_after_the_wake_timeout() -> None:
+    client, events = sleepy_api([httpx.ConnectError("refused")] * 1000)
+    client.wake_timeout_s = 0.05
+    with pytest.raises(dashboard.ApiError, match="not reachable .* after"):
+        client.health()
+    assert events and events[-1] == "wait"
+
+
+def test_footer_has_attribution_and_hosting_note() -> None:
+    at = run_page("tomorrow_page")
+    text = captions(at)
+    for source in ("SMARD.de", "energy-charts.info", "Open-Meteo"):
+        assert source in text
+    assert "free hosting" in text

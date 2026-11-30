@@ -1,0 +1,6 @@
+# Streamlit Community Cloud installs only this file (the dashboard calls the API only).
+# Versions are pinned to uv.lock; tests/unit/test_dashboard.py checks they stay in sync.
+streamlit==1.67.0
+plotly==5.24.1
+httpx==0.29.0
+pandas==3.1.1

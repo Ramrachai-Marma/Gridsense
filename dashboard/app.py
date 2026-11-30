@@ -1,15 +1,21 @@
 """GridSense Streamlit dashboard (spec Section 16).
 
-It calls the GridSense API only, never the database. The API base URL comes from the
-GRIDSENSE_API_URL environment variable (default http://localhost:8000)::
+It calls the GridSense API only, never the database. The API base URL (and optional key)
+come from Streamlit secrets on Streamlit Community Cloud, else from the GRIDSENSE_API_URL /
+GRIDSENSE_API_KEY environment variables (default http://localhost:8000)::
 
     uv run streamlit run dashboard/app.py        # or: make dashboard
+
+The API runs on a free Render instance that sleeps when idle: while it wakes up (up to a
+minute) the dashboard shows a notice and retries instead of failing (Step 7.5).
 """
 
 from __future__ import annotations
 
 import contextlib
 import os
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -22,11 +28,19 @@ import streamlit as st
 
 TZ = ZoneInfo("Europe/Berlin")
 API_TIMEOUT_S = 15.0
+WAKE_TIMEOUT_S = 90.0  # Render free instances need up to ~1 minute to start
+WAKE_RETRY_S = 5.0
+COLD_STATUSES = {502, 503, 504}  # what the hosting platform answers while the API boots
 WINDOW_HOURS = 4  # "cheapest 4-hour window" on the Tomorrow page
 ATTRIBUTION = (
     "Data: Bundesnetzagentur | SMARD.de · energy-charts.info (Fraunhofer ISE) · "
     "Open-Meteo.com (CC BY 4.0). Forecasts are estimates, not trading advice."
 )
+HOSTING_NOTE = (
+    "Runs on free hosting (Render + Streamlit Community Cloud): after a quiet period the first "
+    "load can take up to a minute."
+)
+WAKING = "Waking up the API, this can take up to a minute…"
 BLUE, BLUE_BAND, GREEN, GREEN_BAND, HIGHLIGHT = (
     "#1f6feb", "rgba(31,111,235,0.18)", "#1a7f37", "rgba(26,127,55,0.18)", "rgba(255,193,7,0.25)"
 )  # fmt: skip
@@ -48,16 +62,55 @@ class Api:
     base_url: str
     api_key: str = ""
     transport: httpx.BaseTransport | None = None
+    wake_timeout_s: float = WAKE_TIMEOUT_S
+    retry_s: float = WAKE_RETRY_S
+    on_wait: Callable[[float], None] | None = None  # called with seconds waited so far
+    on_ready: Callable[[], None] | None = None  # called once the API answers after a wait
 
     def _client(self) -> httpx.Client:
         headers = {"X-API-Key": self.api_key} if self.api_key else {}
         return httpx.Client(base_url=self.base_url.rstrip("/") + "/api/v1", headers=headers,
                             timeout=API_TIMEOUT_S, transport=self.transport)  # fmt: skip
 
+    @staticmethod
+    def _cold(r: httpx.Response) -> bool:
+        """A platform 'starting up' answer, not one of the API's own JSON errors."""
+        if r.status_code not in COLD_STATUSES:
+            return False
+        try:
+            body = r.json()
+        except ValueError:
+            return True
+        return not (isinstance(body, dict) and ("detail" in body or "status" in body))
+
+    def _send(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+        """Request; while the API is asleep, wait and retry (up to ``wake_timeout_s``)."""
+        start = time.monotonic()
+        waited = False
+        while True:
+            error: Exception | None = None
+            try:
+                with self._client() as client:
+                    r = client.request(method, path, **kwargs)
+                if not self._cold(r):
+                    if waited and self.on_ready:
+                        self.on_ready()
+                    return r
+            except (httpx.ConnectError, httpx.TimeoutException, httpx.RemoteProtocolError) as err:
+                error = err
+            elapsed = time.monotonic() - start
+            if elapsed + self.retry_s > self.wake_timeout_s:
+                why = error or "the platform says the service is starting"
+                raise ApiError(0, f"API not reachable at {self.base_url} after "
+                                  f"{elapsed:.0f} s ({why})")  # fmt: skip
+            waited = True
+            if self.on_wait:
+                self.on_wait(elapsed)
+            time.sleep(self.retry_s)
+
     def _call(self, method: str, path: str, **kwargs: Any) -> Any:
         try:
-            with self._client() as client:
-                r = client.request(method, path, **kwargs)
+            r = self._send(method, path, **kwargs)
         except httpx.HTTPError as err:
             raise ApiError(0, f"API not reachable at {self.base_url} ({err})") from err
         if r.status_code >= 400:
@@ -86,10 +139,24 @@ class Api:
         return dict(self._call("GET", "/model", params={"target": target}))
 
 
+def setting(name: str, default: str = "") -> str:
+    """Streamlit secret (Community Cloud) or environment variable (local, Docker)."""
+    try:
+        value = st.secrets.get(name)
+    except Exception:  # noqa: BLE001 - no secrets file outside Streamlit Cloud
+        value = None
+    return str(value or os.environ.get(name) or default)
+
+
 def api() -> Api:
-    """Client from the environment (GRIDSENSE_API_URL, GRIDSENSE_API_KEY)."""
-    return Api(os.environ.get("GRIDSENSE_API_URL") or "http://localhost:8000",
-               os.environ.get("GRIDSENSE_API_KEY", ""))  # fmt: skip
+    """Client configured from secrets/env, with a wake-up notice for a sleeping API."""
+    notice = st.empty()
+    return Api(
+        setting("GRIDSENSE_API_URL", "http://localhost:8000"),
+        setting("GRIDSENSE_API_KEY"),
+        on_wait=lambda s: notice.info(f"{WAKING} ({s:.0f} s)", icon="⏳"),
+        on_ready=notice.empty,
+    )
 
 
 # ---------------------------------------------------------------------------------- helpers
@@ -158,6 +225,7 @@ def footer() -> None:
     """Data attribution (shown on every page)."""
     st.divider()
     st.caption(ATTRIBUTION)
+    st.caption(HOSTING_NOTE)
 
 
 def show_error(err: ApiError) -> None:

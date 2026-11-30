@@ -115,3 +115,12 @@ dashboard only. At start-up a background thread loads the champions' version, in
 backtest data from DagsHub, so the port opens immediately after a cold start (free instances
 sleep after 15 min idle; the first request can take up to a minute).
 
+### Dashboard on Streamlit Community Cloud (Step 7.5)
+Main file `dashboard/app.py`; Streamlit Cloud installs `dashboard/requirements.txt` (Streamlit,
+Plotly, httpx, pandas pinned to uv.lock, checked by a test), Python 3.12 is chosen in the deploy
+settings. `GRIDSENSE_API_URL` (and `GRIDSENSE_API_KEY`) come from the app's Streamlit secrets,
+falling back to environment variables locally. While the free Render API wakes up (connection
+errors, timeouts, or a non-JSON 502/503/504 from the platform) the page shows "Waking up the API,
+this can take up to a minute…" and retries every 5 s for up to 90 s; the API's own JSON errors are
+shown as before. The footer carries the data attribution and a free-hosting note.
+
