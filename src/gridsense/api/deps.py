@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import logging
 import os
 import tempfile
 import time
@@ -25,7 +26,12 @@ from gridsense.config import settings
 from gridsense.models.baselines import day_index
 from gridsense.validation.schemas import TS_UNIT
 
+log = logging.getLogger(__name__)
 CACHE_TTL_S = 300.0
+# a failed MLflow lookup is retried soon (DagsHub may just be slow after a cold start)
+FAILURE_TTL_S = 30.0
+# DagsHub answers in seconds, not milliseconds; 5 s timed out on Render (decision #57)
+MLFLOW_TIMEOUT_S = "20"
 QUANTILES = ["p10", "p50", "p90"]
 
 
@@ -181,11 +187,11 @@ class Registry:
         self._cache: dict[tuple[str, ...], tuple[float, Any]] = {}
         # fail fast instead of MLflow's default minutes of retries
         os.environ.setdefault("MLFLOW_HTTP_REQUEST_MAX_RETRIES", "0")
-        os.environ.setdefault("MLFLOW_HTTP_REQUEST_TIMEOUT", "5")
+        os.environ.setdefault("MLFLOW_HTTP_REQUEST_TIMEOUT", MLFLOW_TIMEOUT_S)
 
     def _cached(self, key: tuple[str, ...], fetch: Any, ttl: float = CACHE_TTL_S) -> Any:
         hit = self._cache.get(key)
-        if hit and time.monotonic() - hit[0] < ttl:
+        if hit and time.monotonic() - hit[0] < (ttl if hit[1] is not None else FAILURE_TTL_S):
             return hit[1]
         value = fetch()
         self._cache[key] = (time.monotonic(), value)
@@ -203,7 +209,10 @@ class Registry:
                 setup_mlflow("gridsense-forecasts")
                 client = mlflow.MlflowClient()
                 return client.get_model_version_by_alias(registered_name(target), CHAMPION)
-            except Exception:  # noqa: BLE001 - registry unreachable or no champion
+            except Exception as exc:  # noqa: BLE001 - registry unreachable or no champion
+                # visible in the platform logs; the message never contains the token
+                log.warning("champion lookup for %s failed: %s: %s",
+                            target, type(exc).__name__, str(exc)[:300])  # fmt: skip
                 return None
 
         return self._cached(("version", target), fetch)

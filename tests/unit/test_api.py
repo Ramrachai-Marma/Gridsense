@@ -367,18 +367,34 @@ def test_api_key_dependency(monkeypatch: pytest.MonkeyPatch) -> None:
     assert err.value.status_code == 401
 
 
-def test_registry_survives_mlflow_down(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_registry_survives_mlflow_down(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     import mlflow
+
+    calls = []
 
     class Down:
         def get_model_version_by_alias(self, name: str, alias: str) -> None:
-            raise ConnectionError("down")
+            calls.append(name)
+            raise ConnectionError("read timed out")
 
     monkeypatch.setattr(mlflow, "MlflowClient", Down)
     monkeypatch.setattr("gridsense.models.registry.setup_mlflow", lambda name: None)
     reg = deps.Registry()
-    assert reg.champion("price") is None
+    # alembic's fileConfig (migration tests) disables existing loggers in the same session
+    monkeypatch.setattr(deps.log, "disabled", False)
+    monkeypatch.setattr(deps.log, "propagate", True)
+    with caplog.at_level("WARNING", logger="gridsense.api.deps"):
+        assert reg.champion("price") is None
+    # the reason reaches the platform logs (Render)
+    assert "champion lookup for price failed: ConnectionError: read timed out" in caplog.text
     assert reg.info("price") is None and reg.backtest_daily("price") is None
+    assert len(calls) == 1  # a failure is cached briefly ...
+    now = deps.time.monotonic()
+    monkeypatch.setattr(deps.time, "monotonic", lambda: now + deps.FAILURE_TTL_S + 1)
+    reg.champion("price")
+    assert len(calls) == 2  # ... and retried after FAILURE_TTL_S, not CACHE_TTL_S
 
 
 def test_registry_reads_champion_run(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:

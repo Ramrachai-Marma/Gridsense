@@ -24,7 +24,7 @@ ENV PATH=/app/.venv/bin:$PATH \
     GRIDSENSE_CONFIG_DIR=/app/configs \
     PYTHONUNBUFFERED=1 \
     MLFLOW_HTTP_REQUEST_MAX_RETRIES=0 \
-    MLFLOW_HTTP_REQUEST_TIMEOUT=5
+    MLFLOW_HTTP_REQUEST_TIMEOUT=20
 USER gridsense
 # Render (and other hosts) pass the port in $PORT; 8000 locally and in docker compose.
 ENV PORT=8000

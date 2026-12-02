@@ -22,6 +22,15 @@ from gridsense.config import settings
 ROOT = Path(__file__).resolve().parents[1]
 
 
+@pytest.fixture(autouse=True)
+def _no_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests start without an API key, even if the local ``.env`` sets GRIDSENSE_API_KEY.
+
+    Tests that need a key set it themselves with ``monkeypatch``.
+    """
+    monkeypatch.setattr(settings, "gridsense_api_key", "")
+
+
 def _admin_url() -> str:
     return os.environ.get("TEST_DATABASE_URL") or settings.database_url
 
