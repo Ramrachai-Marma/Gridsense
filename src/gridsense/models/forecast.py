@@ -80,6 +80,19 @@ def predict(champion: Champion, features: pd.DataFrame) -> pd.DataFrame:
     return out.rename_axis("ts_utc")
 
 
+SHARE_RANGE = (0.0, 100.0)  # renewable share in % of load (decision #59)
+
+
+def clip_to_range(fc: pd.DataFrame, target: str) -> pd.DataFrame:
+    """Keep a share forecast inside 0-100 %; prices stay unbounded (they can be negative)."""
+    if target != "ren_share":
+        return fc
+    out = fc.copy()
+    cols = [c for c in ("p10", "p50", "p90") if c in out]
+    out[cols] = out[cols].clip(*SHARE_RANGE)
+    return out
+
+
 def calibrate(
     forecast: pd.DataFrame, past: pd.DataFrame, actual: pd.DataFrame, as_of: datetime, day: date
 ) -> pd.DataFrame:
@@ -156,6 +169,7 @@ def forecast_daily(
                                                     day - timedelta(days=1))  # fmt: skip
             past = predict(champion, past_features)
             fc = calibrate(fc, past, load_target(engine, target), as_of, day)
+        fc = clip_to_range(fc, target)
         n = write_predictions(engine, fc, target, champion.version, as_of, run_id)
         log.info("%s %s: %d slots stored (%s)", target, day, n, champion.version)
         summary[target] = {"model_version": champion.version, "slots": n,

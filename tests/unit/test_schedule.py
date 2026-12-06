@@ -24,8 +24,8 @@ WINTER, SUMMER = date(2026, 12, 6), date(2026, 7, 5)  # both Sundays (retrain)
 DST_SPRING, DST_AUTUMN = date(2027, 3, 28), date(2026, 10, 25)  # switch days (Sundays)
 
 
-def berlin(day: date, hh: int, mm: int = 0) -> datetime:
-    return datetime(day.year, day.month, day.day, hh, mm, tzinfo=local_tz()).astimezone(UTC)
+def berlin(day: date, hh: int, mm: int = 0, ss: int = 0) -> datetime:
+    return datetime(day.year, day.month, day.day, hh, mm, ss, tzinfo=local_tz()).astimezone(UTC)
 
 
 def _field(spec: str, top: int) -> list[int]:
@@ -94,7 +94,23 @@ def test_windows_follow_berlin_time_not_utc() -> None:
 def test_retrain_only_on_sunday() -> None:
     assert in_window("retrain", berlin(WINTER, 3))
     assert not in_window("retrain", berlin(WINTER - timedelta(days=1), 3))
-    assert not in_window("retrain", berlin(WINTER, 7))
+    assert not in_window("retrain", berlin(WINTER, 2))  # before 02:30
+    assert not in_window("retrain", berlin(WINTER + timedelta(days=1), 3))  # Monday
+
+
+@pytest.mark.parametrize(
+    ("job", "hour"),
+    [("retrain", 9), ("ingest_prices", 20), ("monitor", 23), ("forecast_daily", 18)],
+)
+def test_late_github_start_still_runs(job: str, hour: int) -> None:
+    """GitHub started these jobs 5-8 h late in Dec 2026; a late start must catch up (#59)."""
+    assert in_window(job, berlin(WINTER, hour, 42))
+    assert in_window(job, berlin(WINTER, 23, 59, 30))
+
+
+def test_snapshot_never_after_cutoff() -> None:
+    """The weather/provider snapshot is the one job that must not catch up after 10:00."""
+    assert not in_window("ingest_forecasts", berlin(WINTER, 15, 24))
 
 
 def test_give_up_after_four() -> None:

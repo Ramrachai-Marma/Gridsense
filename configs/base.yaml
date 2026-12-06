@@ -54,11 +54,13 @@ schedules:
   # runs in UTC and can start late, so each workflow fires at both possible UTC times (summer and
   # winter) and flows/schedule.py runs the job only inside its local window. Spec times: ingest
   # 09:30, forecast 10:00, prices 13:30 retry until 16:00, monitor 17:00, retrain Sun 03:00.
+  # GitHub often starts scheduled runs hours late, so every window except the pre-cutoff
+  # snapshot stays open until the end of the day: a late run catches up (decision #59).
   ingest_forecasts: {start: "07:00", end: "10:00"}  # the snapshot must exist before the cutoff
-  forecast_daily: {start: "10:00", end: "23:59"}    # as_of is always the cutoff
-  ingest_prices: {start: "13:00", end: "17:30", give_up: "16:00"}
-  monitor: {start: "17:00", end: "23:59"}
-  retrain: {start: "02:30", end: "06:00", weekday: 6}  # Sunday (Monday = 0)
+  forecast_daily: {start: "10:00", end: "23:59:59"}    # as_of is always the cutoff
+  ingest_prices: {start: "13:00", end: "23:59:59", give_up: "16:00"}
+  monitor: {start: "17:00", end: "23:59:59"}
+  retrain: {start: "02:30", end: "23:59:59", weekday: 6}  # Sunday (Monday = 0)
 model:
   # Optuna-tuned (Step 4.5, 50 trials, tuning-window MAE 19.44 vs 19.81 with the spec 11.3
   # start values lr 0.03 / 63 leaves / 50 min child / 0.8 / 0.8). subsample needs subsample_freq.
