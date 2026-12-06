@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
+import os
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,6 +24,7 @@ from mlflow.pyfunc.model import PythonModel
 
 from gridsense.config import PROJECT_ROOT, settings
 
+log = logging.getLogger(__name__)
 PRICE_MODEL = "gridsense-price"
 RENSHARE_MODEL = "gridsense-renshare"
 CHAMPION = "champion"
@@ -69,10 +72,41 @@ def run_metadata(feature_version: str, features: list[str], snapshot_id: str) ->
     }
 
 
+MLFLOW_ENV = ("MLFLOW_TRACKING_URI", "MLFLOW_TRACKING_USERNAME", "MLFLOW_TRACKING_PASSWORD")
+
+
+def clean_secret(value: str) -> str:
+    """A pasted secret without surrounding whitespace/newlines, quotes or a ``NAME=`` prefix.
+
+    Values copied from a ``.env`` into a hosting dashboard often carry a trailing newline,
+    quotes or the whole ``KEY=value`` line; MLflow sends them verbatim, so DagsHub answers 401
+    (decision #58).
+    """
+    value = value.strip().strip("'\"").strip()
+    key, sep, rest = value.partition("=")
+    if sep and key.isupper() and key.replace("_", "").isalnum() and key != value:
+        value = rest.strip().strip("'\"").strip()
+    return value
+
+
+def clean_mlflow_env() -> list[str]:
+    """Clean the MLflow connection variables in place; return the names that changed."""
+    changed = []
+    for name in MLFLOW_ENV:
+        raw = os.environ.get(name)
+        if raw is not None and (clean := clean_secret(raw)) != raw:
+            os.environ[name] = clean
+            changed.append(name)
+    if changed:  # names only - never the values
+        log.warning("cleaned whitespace/quotes/prefix from %s", ", ".join(changed))
+    return changed
+
+
 def setup_mlflow(experiment: str) -> None:
     """Point MLflow at the configured server and select the experiment."""
+    clean_mlflow_env()
     if settings.mlflow_tracking_uri:
-        mlflow.set_tracking_uri(settings.mlflow_tracking_uri)
+        mlflow.set_tracking_uri(clean_secret(settings.mlflow_tracking_uri))
     mlflow.set_experiment(experiment)
 
 

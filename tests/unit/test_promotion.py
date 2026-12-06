@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -16,11 +17,48 @@ from gridsense.models.registry import (
     CHAMPION,
     PREVIOUS_CHAMPION,
     alias_version,
+    clean_mlflow_env,
+    clean_secret,
     promotion_gate,
     set_alias,
 )
 
 NAME = "gridsense-price"
+
+
+# ------------------------------------------------------------------- pasted credentials
+
+
+@pytest.mark.parametrize(
+    "raw",
+    ["abc123def", "abc123def\n", "  abc123def \r\n", '"abc123def"', "'abc123def'\n",
+     "DAGSHUB_TOKEN=abc123def", 'MLFLOW_TRACKING_PASSWORD="abc123def"\n'],
+)  # fmt: skip
+def test_clean_secret_removes_paste_artefacts(raw: str) -> None:
+    assert clean_secret(raw) == "abc123def"
+
+
+def test_clean_secret_keeps_real_values() -> None:
+    uri = "https://dagshub.com/Ramrachai-Marma/Gridsense.mlflow"
+    assert clean_secret(uri) == uri
+    assert clean_secret("Ramrachai-Marma\n") == "Ramrachai-Marma"
+    assert clean_secret("a=b") == "a=b"  # lowercase: not a KEY= prefix
+
+
+def test_clean_mlflow_env_fixes_variables_in_place(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setenv("MLFLOW_TRACKING_USERNAME", "Ramrachai-Marma")
+    monkeypatch.setenv("MLFLOW_TRACKING_PASSWORD", "tok3n\n")
+    monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
+    import logging
+
+    monkeypatch.setattr(logging.getLogger("gridsense.models.registry"), "disabled", False)
+    with caplog.at_level("WARNING", logger="gridsense.models.registry"):
+        assert clean_mlflow_env() == ["MLFLOW_TRACKING_PASSWORD"]
+    assert os.environ["MLFLOW_TRACKING_PASSWORD"] == "tok3n"
+    assert "MLFLOW_TRACKING_PASSWORD" in caplog.text and "tok3n" not in caplog.text
+    assert clean_mlflow_env() == []  # idempotent
 
 
 # ------------------------------------------------------------------------------- pure gate
