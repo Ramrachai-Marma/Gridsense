@@ -92,6 +92,11 @@ def _num(value: float | None, digits: int = 3) -> float | None:
     return round(float(value), digits)
 
 
+def running_version() -> str:
+    """Git commit of the running build (Render sets RENDER_GIT_COMMIT), else "dev"."""
+    return os.environ.get("RENDER_GIT_COMMIT", "").strip() or "dev"
+
+
 @router.get("/health", response_model=Health, responses={503: {"model": Health}})
 def health(store: StoreDep, registry: RegistryDep) -> Health | JSONResponse:
     """Liveness + database check + champion model versions + latest pipeline runs."""
@@ -102,6 +107,7 @@ def health(store: StoreDep, registry: RegistryDep) -> Health | JSONResponse:
     body = Health(
         status="ok" if db_ok else "degraded",
         database="ok" if db_ok else "unreachable",
+        version=running_version(),
         champion={t.value: registry.champion(t.value) for t in Target},
         time=datetime.now(UTC).astimezone(local_tz()),
         pipelines=[PipelineRun(**{k: r[k] for k in PipelineRun.model_fields}) for r in runs],

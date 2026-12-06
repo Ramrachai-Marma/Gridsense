@@ -124,3 +124,16 @@ errors, timeouts, or a non-JSON 502/503/504 from the platform) the page shows "W
 this can take up to a minute…" and retries every 5 s for up to 90 s; the API's own JSON errors are
 shown as before. The footer carries the data attribution and a free-hosting note.
 
+### Release flow (Step 7.6)
+1. Push to `main` -> workflow `ci` (ruff, mypy, tests, Docker stack) must be green.
+2. Workflow `deploy` starts on the green `ci` run (`workflow_run`) and checks out exactly that commit.
+3. `alembic upgrade head` against Neon (secret `DATABASE_URL`); migrations are additive, so the
+   old API version keeps working until the new one is live.
+4. POST to the Render deploy hook (secret `RENDER_DEPLOY_HOOK_URL`) with `ref=<commit>`.
+5. Smoke test `scripts/smoke_test.py`: polls `/api/v1/health` every 20 s for up to 20 min until
+   it answers 200 *and* `version` (Render's `RENDER_GIT_COMMIT`) is the new commit. Cold starts,
+   502/503 during the switch and the old version are retried; a timeout turns the run red.
+6. Streamlit Community Cloud redeploys the dashboard from `main` by itself.
+A failed `ci` never deploys. To redeploy by hand (e.g. after changing a Render secret):
+GitHub -> Actions -> deploy -> Run workflow.
+

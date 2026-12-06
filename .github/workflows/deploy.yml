@@ -1,0 +1,71 @@
+# Continuous deployment (Step 7.6, decision #62). Runs after the "ci" workflow finished green
+# for a push to main: migrate Neon, deploy exactly that commit to Render through the deploy hook,
+# then wait until /api/v1/health answers 200 with that commit as "version" (smoke test).
+# Streamlit Community Cloud redeploys the dashboard from main by itself.
+# "Run workflow" redeploys the current main by hand (e.g. after changing a Render secret).
+name: deploy
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      API_URL: https://gridsense-api-du5t.onrender.com
+      GRIDSENSE_ENV: prod
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.SHA }}
+
+      - uses: ./.github/actions/setup
+
+      - name: Check the deploy hook secret
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "::error title=RENDER_DEPLOY_HOOK_URL missing::Render -> gridsense-api -> Settings -> Deploy Hook; copy it into GitHub -> Settings -> Secrets and variables -> Actions"
+            exit 1
+          fi
+
+      - name: Database migrations (Neon)
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: uv run --no-sync alembic upgrade head
+
+      - name: Trigger the Render deploy of this commit
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          hook=$(printf '%s' "$HOOK" | tr -d '[:space:]')
+          case "$hook" in *\?*) sep='&' ;; *) sep='?' ;; esac
+          code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "${hook}${sep}ref=${SHA}")
+          echo "deploy hook -> HTTP $code (commit ${SHA:0:7})"
+          case "$code" in 2*) ;; *) echo "::error title=deploy hook failed::HTTP $code"; exit 1 ;; esac
+
+      - name: Smoke test (wait for the new version, cold start allowed)
+        run: uv run --no-sync python scripts/smoke_test.py --url "$API_URL" --expect-version "$SHA" --timeout 1200
+
+      - name: Summary
+        if: always()
+        run: |
+          echo "### Deploy ${SHA:0:7}: ${{ job.status }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "API: $API_URL/api/v1/health" >> "$GITHUB_STEP_SUMMARY"

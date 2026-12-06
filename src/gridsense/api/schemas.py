@@ -32,6 +32,7 @@ class Health(BaseModel):
 
     status: str = Field(description='"ok" or "degraded" (database unreachable)')
     database: str
+    version: str = Field(default="dev", description="git commit of the running build")
     champion: dict[str, str | None]
     time: datetime
     pipelines: list[PipelineRun] = Field(default_factory=list)

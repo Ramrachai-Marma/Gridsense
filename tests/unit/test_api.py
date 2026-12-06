@@ -163,6 +163,15 @@ def test_health_ok(client: TestClient) -> None:
     assert body["time"][-6:] in ("+01:00", "+02:00")  # ISO 8601 with local offset
     assert [p["status"] for p in body["pipelines"]] == ["success", "failed"]
     assert body["drift_report"] == "https://example.org/drift.html"
+    assert body["version"] == "dev"  # no RENDER_GIT_COMMIT locally
+
+
+def test_health_reports_the_deployed_commit(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The post-deploy smoke test waits for this commit (Step 7.6)."""
+    monkeypatch.setenv("RENDER_GIT_COMMIT", " 717f293abc\n")
+    assert client.get("/api/v1/health").json()["version"] == "717f293abc"
 
 
 def test_health_degraded_when_db_down(client: TestClient, store: FakeStore) -> None:
