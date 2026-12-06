@@ -375,6 +375,22 @@ def plan_page(client: Api | None = None) -> None:
     footer()
 
 
+def monitor_status(monitor: dict[str, Any], unit: str) -> None:
+    """Badge of the live alert rule: rolling 7-day MAE vs. the champion's backtest MAE."""
+    state, streak, need = monitor["status"], monitor["streak"], monitor["consecutive_days"]
+    rule = (f"7-day MAE above {monitor['alert_ratio']:g} × backtest MAE "
+            f"({monitor['backtest_mae'] or float('nan'):.2f} {unit}) on {need} days in a row "
+            "raises an alert")  # fmt: skip
+    if state == "ok":
+        st.success(f"Monitoring: **ok**. {rule}.")
+    elif state == "degraded":
+        st.warning(f"Monitoring: **degraded** for {streak} day(s) in a row. {rule}.")
+    elif state == "alert":
+        st.error(f"Monitoring: **ALERT**, degraded for {streak} days in a row. {rule}.")
+    else:
+        st.info("Monitoring: no data yet (no evaluated days or no backtest MAE).")
+
+
 def performance_page(client: Api | None = None) -> None:
     """Page 3: daily MAE vs. baseline, coverage over time, cumulative simulated saving."""
     client = client or api()
@@ -402,6 +418,9 @@ def performance_page(client: Api | None = None) -> None:
         return
     df["delivery_date"] = pd.to_datetime(df["delivery_date"])
     unit = "EUR/MWh" if target == "price" else "points"
+    monitor = data.get("monitoring")
+    if monitor:
+        monitor_status(monitor, unit)
     cols = st.columns(4)
     cols[0].metric("MAE", f"{df['mae'].mean():.2f} {unit}")
     cols[1].metric("Baseline MAE", f"{df['baseline_mae'].mean():.2f} {unit}",
@@ -416,6 +435,14 @@ def performance_page(client: Api | None = None) -> None:
     mae.add_trace(go.Scatter(x=df["delivery_date"], y=df["baseline_mae"],
                              name="Baseline (same slot last week)",
                              line={"color": "#8c959f", "dash": "dot"}))  # fmt: skip
+    if "mae_7d" in df and df["mae_7d"].notna().any():
+        mae.add_trace(go.Scatter(x=df["delivery_date"], y=df["mae_7d"], name="GridSense 7-day",
+                                 line={"color": "#0a3069", "width": 3}))  # fmt: skip
+    if monitor and monitor.get("backtest_mae"):
+        limit = monitor["backtest_mae"] * monitor["alert_ratio"]
+        mae.add_hline(y=limit, line_dash="dash", line_color="#cf222e",
+                      annotation_text=f"alert limit {limit:.1f} "
+                                      f"(backtest × {monitor['alert_ratio']:g})")  # fmt: skip
     mae.update_layout(title="Daily MAE", yaxis_title=unit, height=320, hovermode="x unified",
                       margin={"l": 10, "r": 10, "t": 50, "b": 10})  # fmt: skip
     st.plotly_chart(mae, width="stretch")

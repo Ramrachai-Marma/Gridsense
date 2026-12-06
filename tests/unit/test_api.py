@@ -338,8 +338,28 @@ def test_metrics_live_source(client: TestClient, store: FakeStore) -> None:
          "pinball_p10": [np.nan], "coverage_p10_p90": [0.75], "baseline_mae": [50.0],
          "n_slots": [96], "created_at": [pd.Timestamp("2026-12-01", tz="UTC")]}
     )  # fmt: skip
-    day = client.get("/api/v1/metrics/daily", params={"days": 30}).json()["days"][0]
+    body = client.get("/api/v1/metrics/daily", params={"days": 30}).json()
+    day = body["days"][0]
     assert day["mae"] == 25.0 and day["skill"] == 0.5 and day["pinball_p10"] is None
+    # rolling monitor: 25 / backtest 27.86 = 0.90 -> ok
+    assert day["mae_7d"] == 25.0 and day["ratio"] == pytest.approx(25 / 27.86)
+    assert day["status"] == "ok"
+    assert body["monitoring"] == {"backtest_mae": 27.86, "alert_ratio": 1.3,
+                                  "consecutive_days": 3, "status": "ok", "streak": 0}  # fmt: skip
+
+
+def test_metrics_live_alert_after_three_bad_days(client: TestClient, store: FakeStore) -> None:
+    days = [date(2026, 11, 28), date(2026, 11, 29), date(2026, 11, 30)]
+    store.evaluation = pd.DataFrame(
+        {"delivery_date": days, "target": "price", "model_version": "gridsense-price:7",
+         "mae": 40.0, "baseline_mae": 50.0, "coverage_p10_p90": 0.5, "n_slots": 96,
+         "created_at": pd.Timestamp("2026-12-01", tz="UTC")}
+    )  # fmt: skip
+    body = client.get("/api/v1/metrics/daily", params={"days": 30}).json()
+    assert [d["status"] for d in body["days"]] == ["degraded", "degraded", "alert"]
+    assert body["monitoring"]["status"] == "alert" and body["monitoring"]["streak"] == 3
+    backtest = client.get("/api/v1/metrics/daily", params={"source": "backtest"}).json()
+    assert backtest["monitoring"] is None
 
 
 def test_metrics_errors(client: TestClient, registry: FakeRegistry) -> None:

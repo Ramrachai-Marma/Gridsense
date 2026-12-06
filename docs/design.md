@@ -124,6 +124,20 @@ errors, timeouts, or a non-JSON 502/503/504 from the platform) the page shows "W
 this can take up to a minute…" and retries every 5 s for up to 90 s; the API's own JSON errors are
 shown as before. The footer carries the data attribution and a free-hosting note.
 
+### Live performance monitoring (Step 8.1)
+`gridsense.monitoring.performance` (spec Section 18): for each evaluated delivery day the rolling
+7-day MAE (mean daily MAE of the evaluated days in the 7 calendar days up to it) is divided by
+the champion's walk-forward backtest MAE. Above `monitoring.mae_alert_ratio` (1.3) the day is
+`degraded`; `monitoring.consecutive_days` (3) degraded calendar days in a row are an `alert` (a
+day without evaluation breaks the streak); without a backtest MAE or evaluations: `no data`.
+The `monitor` job (17:00) stores the latest state per target in `pipeline_runs` and upserts
+one row per day and target of the last 30 days into `reports/daily_summary.csv` (date, target,
+model, MAE, baseline MAE, coverage, 7-day MAE, backtest MAE, ratio, status). If the file
+changed, the workflow commits it as `github-actions[bot]` with `[skip ci]`. `GET
+/api/v1/metrics/daily` returns the same per-day status plus the rule (`monitoring`), and the
+dashboard Performance page shows the 7-day line, the alert limit and a status badge.
+Notifications and the retrain trigger follow in Step 8.3.
+
 ### Release flow (Step 7.6)
 1. Push to `main` -> workflow `ci` (ruff, mypy, tests, Docker stack) must be green.
 2. Workflow `deploy` starts on the green `ci` run (`workflow_run`) and checks out exactly that commit.

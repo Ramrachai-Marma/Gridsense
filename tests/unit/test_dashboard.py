@@ -106,6 +106,26 @@ def test_performance_page_falls_back_to_backtest() -> None:
     assert "€70.00 over 28 days" in captions(at)
 
 
+LIVE = """
+import pandas as pd
+from datetime import date, timedelta
+days = [date(2026, 11, 25) + timedelta(days=i) for i in range(5)]
+store.evaluation = pd.DataFrame({"delivery_date": days, "target": "price",
+    "model_version": "gridsense-price:7", "mae": [20.0, 20.0, 60.0, 60.0, 60.0],
+    "baseline_mae": 50.0, "coverage_p10_p90": 0.8, "n_slots": 96,
+    "created_at": pd.Timestamp("2026-11-30", tz="UTC")})
+"""
+
+
+def test_performance_page_live_with_monitoring_badge() -> None:
+    at = run_page("performance_page", setup=LIVE, now="2026, 11, 30")
+    assert not at.info  # live data, no backtest fallback
+    # 7-day MAE 33.3 / 27.86 = 1.20 (ok), then 40.0 (1.44) and 44.0 (1.58): degraded 2 days
+    assert "Monitoring: **degraded** for 2 day(s) in a row" in at.warning[0].value
+    assert "1.3 × backtest MAE (27.86 EUR/MWh) on 3 days in a row" in at.warning[0].value
+    assert len(at.get("plotly_chart")) == 2  # MAE (+ 7-day line, alert limit), coverage
+
+
 def test_model_page() -> None:
     at = run_page("model_page")
     values = [m.value for m in at.metric]

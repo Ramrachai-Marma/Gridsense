@@ -36,6 +36,7 @@ from gridsense.api.schemas import (
     Forecast,
     Health,
     ModelInfo,
+    Monitoring,
     PipelineRun,
     RecommendResponse,
     Slot,
@@ -44,6 +45,7 @@ from gridsense.api.schemas import (
 from gridsense.config import settings
 from gridsense.decision.optimizer import LoadRequest, OptimizerError, recommend
 from gridsense.models.forecast import tomorrow
+from gridsense.monitoring.performance import assess, current_state, latest_per_day
 from gridsense.timeutils import local_tz
 
 PUBLISHED = "published day-ahead prices"
@@ -233,7 +235,18 @@ def metrics_daily(
     """Recent daily metrics: live evaluation of stored forecasts, or the champion's backtest."""
     if source == "live":
         since = datetime.now(UTC).astimezone(local_tz()).date() - timedelta(days=days)
-        df = store.evaluation_daily(target.value, since)
+        evals = latest_per_day(store.evaluation_daily(target.value, since - timedelta(days=7)))
+        info = registry.info(target.value)
+        backtest = (info or {}).get("backtest_metrics", {}).get("mae")
+        assessed = assess(evals, backtest)
+        state = current_state(assessed)
+        rule = settings.monitoring
+        monitoring = Monitoring(backtest_mae=backtest, alert_ratio=rule.mae_alert_ratio,
+                                consecutive_days=rule.consecutive_days,
+                                status=state["state"], streak=state["streak"])  # fmt: skip
+        df = assessed[assessed["delivery_date"] > since] if len(assessed) else assessed
+        return DailyMetrics(target=target, source=source, days=_metric_rows(df),
+                            monitoring=monitoring)  # fmt: skip
     else:
         found = registry.backtest_daily(target.value)
         if found is None:

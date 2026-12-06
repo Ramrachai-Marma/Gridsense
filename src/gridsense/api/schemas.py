@@ -100,6 +100,19 @@ class DailyMetric(BaseModel):
     top_k_hit_rate: float | None = None
     n_slots: int | None = None
     saving_eur: float | None = Field(default=None, description="simulated reference-load saving")
+    mae_7d: float | None = Field(default=None, description="rolling 7-day MAE (live only)")
+    ratio: float | None = Field(default=None, description="mae_7d / champion backtest MAE")
+    status: str | None = Field(default=None, description="ok, degraded, alert or no data")
+
+
+class Monitoring(BaseModel):
+    """Alert rule of the live performance monitor (spec Section 18)."""
+
+    backtest_mae: float | None = Field(description="champion's walk-forward backtest MAE")
+    alert_ratio: float = Field(description="degraded if mae_7d > backtest_mae x alert_ratio")
+    consecutive_days: int = Field(description="alert after this many degraded days in a row")
+    status: str = Field(description="status of the latest evaluated day")
+    streak: int = Field(description="degraded days in a row up to the latest evaluated day")
 
 
 class DailyMetrics(BaseModel):
@@ -108,6 +121,7 @@ class DailyMetrics(BaseModel):
     target: Target
     source: str = Field(description='"live" (evaluation flow) or "backtest" (walk-forward)')
     days: list[DailyMetric]
+    monitoring: Monitoring | None = Field(default=None, description="live source only")
 
 
 class Driver(BaseModel):

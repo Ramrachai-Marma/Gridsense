@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -283,18 +284,29 @@ def test_evaluate_daily_scores_each_day_once(engine: Engine) -> None:
     assert rolling_mae(engine, "price", at(17).local)["mae_7d"] == 4.0
 
 
-def test_monitor_records_ratio_once_a_day(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_monitor_records_ratio_once_a_day(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     monkeypatch.setattr("flows.monitor.champion_backtest_mae", lambda target: 2.0)
     with engine.begin() as conn:
         conn.execute(text("INSERT INTO evaluation_daily (delivery_date, target, model_version, "
-                          "mae, baseline_mae, n_slots) VALUES (:d, 'price', 'v', 3.0, 5.0, 96)"),
-                     {"d": TODAY})  # fmt: skip
-    assert monitor.fn(at(12), engine)["status"] == "skipped"
-    out = monitor.fn(at(17, 10), engine)
-    assert out["price"] == {"days": 1, "mae_7d": 3.0, "baseline_mae_7d": 5.0,
-                            "backtest_mae": 2.0, "ratio": 1.5, "state": "degraded"}  # fmt: skip
+                          "mae, baseline_mae, coverage_p10_p90, n_slots) "
+                          "VALUES (:d, 'price', 'v', 3.0, 5.0, 0.75, 96)"),
+                     [{"d": TODAY - timedelta(days=i)} for i in range(3)])  # fmt: skip
+    csv = tmp_path / "daily_summary.csv"
+    assert monitor.fn(at(12), engine, csv)["status"] == "skipped"
+    out = monitor.fn(at(17, 10), engine, csv)
+    assert out["price"] == {"day": TODAY.isoformat(), "days": 3, "mae_7d": 3.0,
+                            "baseline_mae_7d": 5.0, "backtest_mae": 2.0, "ratio": 1.5,
+                            "state": "alert", "streak": 3, "alert": True}  # fmt: skip
     assert out["ren_share"]["state"] == "no data"
-    assert monitor.fn(at(18, 10), engine)["status"] == "skipped"
+    assert out["summary_changed"] is True
+    lines = csv.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 4  # header + 3 price days
+    assert lines[-1] == f"{TODAY},price,v,3.000,5.000,0.750,3.000,2.000,1.500,alert"
+    assert monitor.fn(at(18, 10), engine, csv)["status"] == "skipped"
+    forced = monitor.fn(at(18, 20, force=True), engine, csv)
+    assert forced["summary_changed"] is False  # same data: CSV unchanged, nothing to commit
 
 
 def test_retrain_guard_and_weekly_idempotency(

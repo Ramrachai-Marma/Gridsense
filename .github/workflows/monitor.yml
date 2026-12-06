@@ -1,4 +1,4 @@
-# Daily live-error check (Step 7.2, decision #53). Cron is UTC and fires at every time that can fall into the
+# Daily live-error check (Step 7.2 + 8.1, decisions #53, #63). Cron is UTC and fires at every time that can fall into the
 # job's Europe/Berlin window in summer (UTC+2) or winter (UTC+1); flows/schedule.py runs the job
 # only inside that window and skips work already done. "Run workflow" (manual) ignores the
 # window; tick "force" to redo work that is already done.
@@ -24,7 +24,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: read
+  contents: write # commit reports/daily_summary.csv (bot commit, decision #63)
 
 jobs:
   run:
@@ -44,6 +44,26 @@ jobs:
         run: |
           set -o pipefail
           uv run --no-sync python -m flows.monitor ${{ inputs.force && '--force' || '' }} ${{ inputs.scheduled && '--scheduled' || '' }} 2>&1 | tee job.log
+
+      - name: Commit the daily summary
+        # GITHUB_TOKEN pushes start no new workflow runs, and [skip ci] says so explicitly:
+        # the daily bot commit never runs CI or redeploys the API. It also counts as repository
+        # activity, so GitHub keeps the scheduled workflows enabled.
+        run: |
+          if git diff --quiet -- reports/daily_summary.csv && [ -z "$(git status --porcelain -- reports/daily_summary.csv)" ]; then
+            echo "daily summary unchanged, nothing to commit"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add reports/daily_summary.csv
+          git commit -m "chore(monitor): daily summary $(TZ=Europe/Berlin date +%F) [skip ci]"
+          for attempt in 1 2 3; do
+            git pull --rebase --quiet origin "${GITHUB_REF_NAME}" && git push --quiet origin "HEAD:${GITHUB_REF_NAME}" && exit 0
+            sleep 5
+          done
+          echo "::error title=summary commit failed::could not push reports/daily_summary.csv"
+          exit 1
 
       - name: Report the error as an annotation
         if: failure()
