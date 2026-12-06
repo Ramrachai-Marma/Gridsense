@@ -5,7 +5,8 @@ times that cover both Berlin offsets (CET = UTC+1, CEST = UTC+2). Before doing a
 asks :func:`skip_reason`:
 
 * outside its Europe/Berlin window (``schedules.<job>`` in the config) -> skip; a manual run
-  (workflow_dispatch) ignores the window;
+  (workflow_dispatch) ignores the window, unless it was sent by the external on-time
+  trigger with ``--scheduled`` (cron-job.org, decision #61);
 * work for that day already done (checked against the database by the job) -> skip, unless
   ``--force``.
 
@@ -98,18 +99,23 @@ def run_context(description: str, argv: list[str] | None = None) -> RunContext:
     """Command-line options shared by all jobs.
 
     ``--manual`` is implied when GitHub started the run by hand (GITHUB_EVENT_NAME is
-    workflow_dispatch). ``--now`` fakes the clock (ISO time with offset) for testing.
+    workflow_dispatch), except with ``--scheduled``: the on-time trigger (cron-job.org) also
+    uses workflow_dispatch but must keep the window (decision #61). ``--now`` fakes the clock
+    (ISO time with offset) for testing.
     """
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--manual", action="store_true", help="ignore the time window")
     parser.add_argument("--force", action="store_true", help="redo work already done")
+    parser.add_argument("--scheduled", action="store_true",
+                        help="external on-time trigger: keep the time window")  # fmt: skip
     parser.add_argument("--now", type=datetime.fromisoformat, help="pretend it is this time")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     now = args.now or datetime.now(UTC)
     if now.tzinfo is None:
         raise SystemExit("--now needs a UTC offset, e.g. 2026-12-01T10:15:00+01:00")
-    manual = args.manual or os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+    dispatched = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and not args.scheduled
+    manual = args.manual or dispatched
     return RunContext(now=now.astimezone(UTC), manual=manual, force=args.force)
 
 

@@ -137,3 +137,14 @@ def test_run_context_from_command_line(monkeypatch: pytest.MonkeyPatch) -> None:
     assert run_context("x", []).manual
     with pytest.raises(SystemExit):
         run_context("x", ["--now", "2026-12-06T10:15:00"])  # no offset
+
+
+def test_on_time_trigger_keeps_the_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    """cron-job.org sends workflow_dispatch with scheduled=true: not manual (#61)."""
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch")
+    late = run_context("x", ["--scheduled", "--now", "2026-12-06T15:24:00+01:00"])
+    assert not late.manual
+    assert skip_reason("ingest_forecasts", late) is not None  # snapshot after the cutoff
+    on_time = run_context("x", ["--scheduled", "--now", "2026-12-06T08:15:00+01:00"])
+    assert skip_reason("ingest_forecasts", on_time) is None
+    assert run_context("x", ["--scheduled", "--manual"]).manual  # explicit --manual still wins

@@ -15,6 +15,10 @@ on:
         description: Redo work that is already done
         type: boolean
         default: false
+      scheduled:
+        description: Keep the time window (set by the external on-time trigger, decision 61)
+        type: boolean
+        default: false
 
 concurrency:
   group: ingest_prices
@@ -40,7 +44,7 @@ jobs:
       - name: Run ingest_prices
         run: |
           set -o pipefail
-          uv run --no-sync python -m flows.prices ${{ inputs.force && '--force' || '' }} 2>&1 | tee job.log
+          uv run --no-sync python -m flows.prices ${{ inputs.force && '--force' || '' }} ${{ inputs.scheduled && '--scheduled' || '' }} 2>&1 | tee job.log
 
       - name: Report the error as an annotation
         if: failure()
