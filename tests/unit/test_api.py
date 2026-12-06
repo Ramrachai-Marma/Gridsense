@@ -53,9 +53,13 @@ class FakeStore:
         self.share = pd.Series(50.0, index=self.prices.index)
         self.provider = pd.Series(dtype=float, index=pd.DatetimeIndex([], tz="UTC"))
         self.evaluation = pd.DataFrame()
+        self.drift: dict[str, Any] | None = None
 
     def ping(self) -> bool:
         return self.up
+
+    def latest_drift(self) -> dict[str, Any] | None:
+        return self.drift
 
     def pipeline_status(self) -> list[dict[str, Any]]:
         t = datetime(2026, 11, 30, 9, tzinfo=UTC)
@@ -379,6 +383,27 @@ def test_model_info(client: TestClient) -> None:
     assert body["top_drivers"][0]["feature"] == "price_lag_1d"
     assert body["trained_at"].startswith("2026-11-28T20:00:00")
     assert client.get("/api/v1/model", params={"target": "ren_share"}).status_code == 404
+    assert body["drift"] is None  # no drift check yet
+
+
+DRIFT = {"checked_at": datetime(2026, 12, 7, 16, 30, tzinfo=UTC), "drift_share": 0.68,
+         "threshold": 0.5, "retrain_suggested": True, "n_drifted": 21, "n_columns": 31,
+         "drifted_columns": ["load_fc_mw", "temp_fc"], "empty_columns": ["load_fc_mw"],
+         "report_url": "https://ramrachai-marma.github.io/Gridsense/drift/latest.html",
+         "current_days": ["2026-12-02"]}  # fmt: skip
+
+
+def test_model_info_and_health_link_the_latest_drift_report(
+    client: TestClient, store: FakeStore
+) -> None:
+    store.drift = DRIFT
+    drift = client.get("/api/v1/model").json()["drift"]
+    assert drift["drift_share"] == 0.68 and drift["retrain_suggested"] is True
+    assert drift["empty_columns"] == ["load_fc_mw"]
+    assert drift["report_url"].endswith("/drift/latest.html")
+    assert drift["checked_at"] == "2026-12-07T16:30:00Z"
+    health = client.get("/api/v1/health").json()
+    assert health["drift_report"] == DRIFT["report_url"]
 
 
 # ----------------------------------------------------------------------------- dependencies

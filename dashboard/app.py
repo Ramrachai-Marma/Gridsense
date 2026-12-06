@@ -475,10 +475,34 @@ def performance_page(client: Api | None = None) -> None:
     footer()
 
 
+def drift_section(drift: dict[str, Any] | None, link: str | None) -> None:
+    """Latest Evidently drift check: share of drifted features, empty inputs, report link."""
+    if not drift:
+        none_yet = "**Last drift report:** none yet (the monitoring flow creates it)."
+        st.markdown(f"**Last drift report:** [open]({link})" if link else none_yet)
+        return
+    cols = st.columns(3)
+    cols[0].metric("Drifted features", f"{drift['n_drifted']} / {drift['n_columns']}")
+    cols[1].metric("Drift share", f"{drift['drift_share']:.0%}",
+                   f"retrain at ≥ {drift['threshold']:.0%}", delta_color="off")  # fmt: skip
+    checked = pd.Timestamp(drift["checked_at"]).tz_convert(TZ)
+    cols[2].metric("Checked", f"{checked:%Y-%m-%d %H:%M}")
+    if drift["retrain_suggested"]:
+        st.warning("Drift share at or above the threshold: retraining is suggested.")
+    if drift.get("empty_columns"):
+        st.error("No live values at all for: "
+                 + ", ".join(f"`{c}`" for c in drift["empty_columns"]))  # fmt: skip
+    url = drift.get("report_url") or link
+    if url:
+        st.markdown(f"**[Open the latest drift report]({url})** (Evidently · reference: the "
+                    "champion's training window · current: the last 7 forecast days)")  # fmt: skip
+
+
 def model_page(client: Api | None = None) -> None:
     """Page 4: champion info, SHAP drivers, drift report, pipeline status, data attribution."""
     client = client or api()
     st.title("Model & data")
+    drift_status: dict[str, Any] | None = None
     for target, label in (("price", "Price model"), ("ren_share", "Renewable-share model")):
         st.subheader(label)
         try:
@@ -486,6 +510,7 @@ def model_page(client: Api | None = None) -> None:
         except ApiError as err:
             show_error(err)
             continue
+        drift_status = drift_status or info.get("drift")
         m = info["backtest_metrics"]
         cols = st.columns(4)
         cols[0].metric("Champion", info["model_version"])
@@ -528,12 +553,8 @@ def model_page(client: Api | None = None) -> None:
                      hide_index=True, width="stretch")  # fmt: skip
     else:
         st.info("No pipeline runs recorded yet.")
-    drift = health.get("drift_report")
-    st.markdown(
-        f"**Last drift report:** [open]({drift})"
-        if drift
-        else "**Last drift report:** none yet (the monitoring flow creates it)."
-    )
+    st.subheader("Data drift")
+    drift_section(drift_status, health.get("drift_report"))
     st.caption(f"API {health['status']} · database {health['database']}")
 
     st.subheader("Data sources")

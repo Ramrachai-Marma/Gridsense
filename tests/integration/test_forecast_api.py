@@ -140,3 +140,13 @@ def test_store_reads_recommend_inputs(engine: Engine) -> None:
                           "('forecast', now() - interval '1 day', 'failed', '{}')"))  # fmt: skip
     runs = store.pipeline_status()
     assert [(r["flow_name"], r["status"]) for r in runs] == [("forecast", "success")]
+    assert store.latest_drift() is None
+    with engine.begin() as conn:
+        conn.execute(text(
+            "INSERT INTO pipeline_runs (flow_name, started_at, status, details) VALUES "
+            "('monitor', now() - interval '1 day', 'success', '{\"drift\": {\"drift_share\": "
+            "0.4, \"latest_url\": \"https://x/drift/latest.html\"}}'), "
+            "('monitor', now(), 'skipped', '{\"reason\": \"already monitored\"}')"))  # fmt: skip
+    drift = store.latest_drift()
+    assert drift is not None and drift["drift_share"] == 0.4  # the skipped run has no drift
+    assert drift["report_url"] == "https://x/drift/latest.html"

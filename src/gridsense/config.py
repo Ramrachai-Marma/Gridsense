@@ -153,6 +153,7 @@ class MonitoringConfig(BaseModel):
     mae_alert_ratio: float
     consecutive_days: int
     drift_share_threshold: float
+    reports_base_url: str = "https://ramrachai-marma.github.io/Gridsense"  # GitHub Pages
 
 
 class ReferenceLoad(BaseModel):

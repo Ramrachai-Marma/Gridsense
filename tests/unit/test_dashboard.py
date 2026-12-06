@@ -136,6 +136,17 @@ def test_model_page() -> None:
     assert "SMARD.de" in captions(at)
 
 
+def test_model_page_drift_section() -> None:
+    setup = "from tests.unit.test_api import DRIFT; store.drift = DRIFT"
+    at = run_page("model_page", setup=setup)
+    values = {m.label: m.value for m in at.metric}
+    assert values["Drifted features"] == "21 / 31" and values["Drift share"] == "68%"
+    assert "retraining is suggested" in at.warning[0].value
+    assert "`load_fc_mw`" in at.error[0].value
+    assert any("Open the latest drift report" in m.value and "latest.html" in m.value
+               for m in at.markdown)  # fmt: skip
+
+
 def test_default_plan_window() -> None:
     tz = dashboard.TZ
     start, end = dashboard.default_plan(datetime(2026, 11, 30, 12, tzinfo=tz))

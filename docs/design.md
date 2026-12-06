@@ -138,6 +138,20 @@ changed, the workflow commits it as `github-actions[bot]` with `[skip ci]`. `GET
 dashboard Performance page shows the 7-day line, the alert limit and a status badge.
 Notifications and the retrain trigger follow in Step 8.3.
 
+### Data drift on GitHub Pages (Step 8.2)
+`gridsense.monitoring.drift` (spec Section 18) compares the live features with the training
+data using Evidently's `DataDriftPreset`. Reference: the feature table of the price champion's
+training window (MLflow params `final_train_first_day/last_day`, 2022-01-08 to 2026-11-29 =
+171,552 rows, built in ~3.5 min from Neon). Current: the last 7 delivery days with a stored
+forecast, rebuilt as of each day's cutoff (what the model saw). Columns: every numeric feature
+(31). A column with no live values cannot be tested; it counts as drifted and is listed as
+`empty_columns`. `drift_share` = drifted / all; `retrain_suggested` at
+`monitoring.drift_share_threshold` (0.5). The monitor job writes `site/drift/<day>.html|json`,
+`latest.html|json` and `index.html` (last 30 days kept) and publishes `site/` as a single
+commit on the `gh-pages` branch: https://ramrachai-marma.github.io/Gridsense/ . The summary
+goes to `pipeline_runs` (`drift`, `report_url`); `GET /api/v1/model` returns it as `drift`, and
+the dashboard "Model & data" page shows the share, empty inputs and the report link.
+
 ### Release flow (Step 7.6)
 1. Push to `main` -> workflow `ci` (ruff, mypy, tests, Docker stack) must be green.
 2. Workflow `deploy` starts on the green `ci` run (`workflow_run`) and checks out exactly that commit.

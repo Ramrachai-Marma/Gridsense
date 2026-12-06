@@ -131,6 +131,20 @@ class Driver(BaseModel):
     mean_abs_shap: float
 
 
+class DriftStatus(BaseModel):
+    """Latest data drift check of the live features (Step 8.2)."""
+
+    checked_at: datetime
+    drift_share: float = Field(description="share of drifted feature columns (empty = drifted)")
+    threshold: float = Field(description="retraining is suggested at or above this share")
+    retrain_suggested: bool
+    n_drifted: int
+    n_columns: int
+    drifted_columns: list[str] = Field(default_factory=list)
+    empty_columns: list[str] = Field(default_factory=list, description="no live values at all")
+    report_url: str | None = Field(default=None, description="latest Evidently HTML report")
+
+
 class ModelInfo(BaseModel):
     """Champion model information."""
 
@@ -148,3 +162,4 @@ class ModelInfo(BaseModel):
     git_sha: str | None
     config_hash: str | None
     dvc_snapshot_id: str | None
+    drift: DriftStatus | None = Field(default=None, description="latest drift check")

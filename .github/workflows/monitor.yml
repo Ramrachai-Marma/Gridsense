@@ -1,4 +1,4 @@
-# Daily live-error check (Step 7.2 + 8.1, decisions #53, #63). Cron is UTC and fires at every time that can fall into the
+# Daily live-error and drift check (Steps 7.2, 8.1, 8.2; decisions #53, #63, #64). Cron is UTC and fires at every time that can fall into the
 # job's Europe/Berlin window in summer (UTC+2) or winter (UTC+1); flows/schedule.py runs the job
 # only inside that window and skips work already done. "Run workflow" (manual) ignores the
 # window; tick "force" to redo work that is already done.
@@ -40,6 +40,14 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/setup
+      - name: Fetch the published drift reports (archive of the last 30 days)
+        run: |
+          mkdir -p site
+          if git fetch --quiet --depth 1 origin gh-pages 2>/dev/null; then
+            git archive FETCH_HEAD | tar -x -C site
+          fi
+          echo "DRIFT_BEFORE=$(sha256sum site/drift/latest.json 2>/dev/null | cut -c1-64)" >> "$GITHUB_ENV"
+
       - name: Run monitor
         run: |
           set -o pipefail
@@ -64,6 +72,28 @@ jobs:
           done
           echo "::error title=summary commit failed::could not push reports/daily_summary.csv"
           exit 1
+
+      - name: Publish the drift report to GitHub Pages
+        # always(): a red monitor run (e.g. drift failed) must not hide a report that was written.
+        # The gh-pages branch is replaced by one commit each time (no history), so 30 days of
+        # ~4 MB Evidently reports never pile up in git.
+        if: always()
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          now=$(sha256sum site/drift/latest.json 2>/dev/null | cut -c1-64)
+          if [ -z "$now" ] || [ "$now" = "$DRIFT_BEFORE" ]; then
+            echo "no new drift report to publish"
+            exit 0
+          fi
+          cd site
+          git init -q -b gh-pages
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "drift report $(TZ=Europe/Berlin date +%F)"
+          git push -q -f "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" gh-pages
+          echo "published: https://ramrachai-marma.github.io/Gridsense/drift/latest.html"
 
       - name: Report the error as an annotation
         if: failure()

@@ -5,8 +5,10 @@ already ran today. For each target the evaluated days of the last 30 days are as
 :mod:`gridsense.monitoring.performance` (rolling 7-day MAE / champion backtest MAE, alert after
 ``monitoring.consecutive_days`` degraded days in a row). The latest state goes to
 ``pipeline_runs`` and every assessed day to ``reports/daily_summary.csv``, which the monitor
-workflow commits (``[skip ci]``). Drift (8.2), notifications and the retrain trigger (8.3) are
-added later.
+workflow commits (``[skip ci]``). Then the data drift check (:mod:`gridsense.monitoring.drift`,
+Step 8.2) writes the Evidently report into ``site/`` for GitHub Pages and stores its summary
+(``drift``, ``report_url``) for the retrain decision. If the drift check fails, the performance
+results are kept and the run still ends red. Notifications and the retrain trigger: Step 8.3.
 
 Run by hand:   uv run python -m flows.monitor --manual [--force]
 """
@@ -14,7 +16,8 @@ Run by hand:   uv run python -m flows.monitor --manual [--force]
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime, timedelta
+from collections.abc import Callable
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +27,7 @@ from sqlalchemy import Engine
 
 from flows.schedule import RunContext, run_context, skip_reason, skipped, succeeded_before
 from gridsense.db import get_engine, pipeline_run
+from gridsense.monitoring.drift import run_drift
 from gridsense.monitoring.performance import (
     ROLLING_DAYS,
     assess,
@@ -39,6 +43,8 @@ log = logging.getLogger(__name__)
 
 SUMMARY_PATH = Path("reports/daily_summary.csv")
 SUMMARY_DAYS = 30
+SITE_DIR = Path("site")  # published to GitHub Pages by the monitor workflow
+DriftRunner = Callable[[Engine, date, Path], dict[str, Any]]
 
 
 def rolling_mae(
@@ -58,6 +64,8 @@ def monitor(
     ctx: RunContext | None = None,
     engine: Engine | None = None,
     summary_path: Path = SUMMARY_PATH,
+    site_dir: Path = SITE_DIR,
+    drift: DriftRunner = run_drift,
 ) -> dict[str, Any]:
     """Rolling live error vs. the champion's backtest error and the alert rule, per target."""
     ctx = ctx or RunContext(now=datetime.now(UTC), manual=True)
@@ -88,7 +96,19 @@ def monitor(
         frames = [r for r in rows if not r.empty]
         details["summary_changed"] = bool(frames) and upsert_summary(
             summary_path, pd.concat(frames, ignore_index=True))  # fmt: skip
+        try:
+            found = drift(engine, ctx.today, site_dir)
+        except Exception as exc:  # noqa: BLE001 - keep the performance results, fail below
+            log.exception("drift check failed")
+            details["drift_error"] = f"{type(exc).__name__}: {str(exc)[:300]}"
+        else:
+            details["drift"] = {k: found.get(k) for k in (
+                "drift_share", "n_drifted", "n_columns", "threshold", "retrain_suggested",
+                "drifted_columns", "empty_columns", "current_days", "latest_url")}  # fmt: skip
+            details["report_url"] = found.get("report_url")
         log.info("monitor: %s", details)
+        if "drift_error" in details:
+            raise RuntimeError(f"drift check failed: {details['drift_error']}")
         return dict(details)
 
 

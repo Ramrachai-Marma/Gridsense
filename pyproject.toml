@@ -73,7 +73,7 @@ strict = true
 files = ["src"]
 
 [[tool.mypy.overrides]]
-module = ["shap", "shap.*"]  # no type stubs published
+module = ["shap", "shap.*", "evidently", "evidently.*"]  # no type stubs published
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

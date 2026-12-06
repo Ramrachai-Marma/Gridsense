@@ -31,6 +31,7 @@ NOT EVALUATED / WORSE THAN BASELINE) and every job of the last 24 h that did not
 | 2026-12-04, 06 | forecast_daily | wrong output | Forecasts built on empty price lags (prices not ingested): price p50 ≈ 48–53 €/MWh vs actual 491 and 259 | Prices back-filled 30 Nov–6 Dec, 7 Dec forecast re-issued at the same cutoff; the job now refreshes its price inputs and refuses to store a forecast if they are incomplete (#60) |
 | 2026-12-06 | forecast_daily | wrong output | Renewable share forecast could exceed 100 % | Share P10/P50/P90 clipped to 0–100 % (#59) |
 | 2026-12-06 | retrain | skipped | Weekly retrain for W49 skipped (late cron) | Runs next Sunday, or by hand: Actions → retrain → Run workflow |
+| 2026-12-06 | monitor (drift, 8.2) | found | First drift check: live features of the last 7 forecast days have the grid-operator forecasts (wind, solar, residual load, provider renewable share) **100 % empty** and weather ~85 % missing; drift share 0.71. Very likely the main reason the live MAE (7 Dec: 92) is far above the backtest MAE (28) | Open: diagnose the provider/weather snapshot ingestion (separate fix) |
 | 2026-12-06 | deploy | new | Manual deploys only | CD: green CI on `main` → migrate → Render deploy hook → smoke test waits for the new commit (#62) |
 
 ## Week summary (written after 13 Dec)

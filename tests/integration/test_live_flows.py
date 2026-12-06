@@ -294,8 +294,19 @@ def test_monitor_records_ratio_once_a_day(
                           "VALUES (:d, 'price', 'v', 3.0, 5.0, 0.75, 96)"),
                      [{"d": TODAY - timedelta(days=i)} for i in range(3)])  # fmt: skip
     csv = tmp_path / "daily_summary.csv"
-    assert monitor.fn(at(12), engine, csv)["status"] == "skipped"
-    out = monitor.fn(at(17, 10), engine, csv)
+    site = tmp_path / "site"
+    calls: list[date] = []
+
+    def fake_drift(eng: Engine, today: date, folder: Path) -> dict[str, Any]:
+        calls.append(today)
+        return {"drift_share": 0.6, "n_drifted": 3, "n_columns": 5, "threshold": 0.5,
+                "retrain_suggested": True, "drifted_columns": ["a", "b", "c"],
+                "empty_columns": ["c"], "current_days": [str(TODAY)],
+                "report_url": "https://x/drift/2026-12-01.html",
+                "latest_url": "https://x/drift/latest.html"}  # fmt: skip
+
+    assert monitor.fn(at(12), engine, csv, site, fake_drift)["status"] == "skipped"
+    out = monitor.fn(at(17, 10), engine, csv, site, fake_drift)
     assert out["price"] == {"day": TODAY.isoformat(), "days": 3, "mae_7d": 3.0,
                             "baseline_mae_7d": 5.0, "backtest_mae": 2.0, "ratio": 1.5,
                             "state": "alert", "streak": 3, "alert": True}  # fmt: skip
@@ -304,9 +315,34 @@ def test_monitor_records_ratio_once_a_day(
     lines = csv.read_text(encoding="utf-8").splitlines()
     assert len(lines) == 4  # header + 3 price days
     assert lines[-1] == f"{TODAY},price,v,3.000,5.000,0.750,3.000,2.000,1.500,alert"
-    assert monitor.fn(at(18, 10), engine, csv)["status"] == "skipped"
-    forced = monitor.fn(at(18, 20, force=True), engine, csv)
+    assert out["drift"]["drift_share"] == 0.6 and out["drift"]["retrain_suggested"] is True
+    assert out["report_url"] == "https://x/drift/2026-12-01.html" and calls == [TODAY]
+    assert monitor.fn(at(18, 10), engine, csv, site, fake_drift)["status"] == "skipped"
+    forced = monitor.fn(at(18, 20, force=True), engine, csv, site, fake_drift)
     assert forced["summary_changed"] is False  # same data: CSV unchanged, nothing to commit
+
+
+def test_monitor_failed_drift_keeps_performance_and_fails(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr("flows.monitor.champion_backtest_mae", lambda target: 2.0)
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO evaluation_daily (delivery_date, target, model_version, "
+                          "mae, baseline_mae, n_slots) VALUES (:d, 'price', 'v', 1.0, 5.0, 96)"),
+                     {"d": TODAY})  # fmt: skip
+
+    def broken(eng: Engine, today: date, folder: Path) -> dict[str, Any]:
+        raise RuntimeError("no stored forecasts: nothing to compare")
+
+    csv = tmp_path / "daily_summary.csv"
+    with pytest.raises(RuntimeError, match="drift check failed"):
+        monitor.fn(at(17, 10), engine, csv, tmp_path / "site", broken)
+    assert csv.exists()  # performance summary written before the drift check
+    with engine.connect() as conn:
+        status, details = conn.execute(text("SELECT status, details FROM pipeline_runs "
+                                            "WHERE flow_name = 'monitor'")).one()  # fmt: skip
+    assert status == "failed" and details["price"]["state"] == "ok"
+    assert "nothing to compare" in details["drift_error"]
 
 
 def test_retrain_guard_and_weekly_idempotency(

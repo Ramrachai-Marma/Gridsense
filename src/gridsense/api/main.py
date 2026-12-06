@@ -32,6 +32,7 @@ from gridsense.api.schemas import (
     UNITS,
     DailyMetric,
     DailyMetrics,
+    DriftStatus,
     ErrorMessage,
     Forecast,
     Health,
@@ -106,6 +107,9 @@ def health(store: StoreDep, registry: RegistryDep) -> Health | JSONResponse:
     runs = store.pipeline_status() if db_ok else []
     reports = [(r["started_at"], (r.get("details") or {}).get("report_url")) for r in runs]
     drift = max((r for r in reports if r[1]), default=(None, None))[1]
+    latest = store.latest_drift() if db_ok else None
+    if latest and latest.get("report_url"):
+        drift = latest["report_url"]
     body = Health(
         status="ok" if db_ok else "degraded",
         database="ok" if db_ok else "unreachable",
@@ -257,12 +261,19 @@ def metrics_daily(
 
 
 @router.get("/model", response_model=ModelInfo, responses={404: {"model": ErrorMessage}})
-def model_info(registry: RegistryDep, target: Target = Target.price) -> ModelInfo:
-    """Champion model info: version, train date, backtest metrics, feature list."""
+def model_info(registry: RegistryDep, store: StoreDep, target: Target = Target.price) -> ModelInfo:
+    """Champion model info: version, train date, backtest metrics, features, latest drift."""
     info = registry.info(target.value)
     if info is None:
         raise HTTPException(status_code=404, detail=f"no {target.value} champion registered")
-    return ModelInfo(**info)
+    try:
+        found = store.latest_drift()
+    except Exception:  # noqa: BLE001 - the model card works without the database
+        log.warning("latest drift check unavailable", exc_info=True)
+        found = None
+    fields = set(DriftStatus.model_fields)
+    drift = DriftStatus(**{k: v for k, v in found.items() if k in fields}) if found else None
+    return ModelInfo(**info, drift=drift)
 
 
 app.include_router(router)

@@ -70,6 +70,27 @@ class Store:
             )
         return [dict(r) for r in rows]
 
+    def latest_drift(self) -> dict[str, Any] | None:
+        """Summary of the latest monitor run that completed a drift check (Step 8.2)."""
+        with self.engine.connect() as conn:
+            row = (
+                conn.execute(
+                    text(
+                        "SELECT started_at, details FROM pipeline_runs WHERE flow_name = "
+                        "'monitor' AND details ? 'drift' ORDER BY started_at DESC LIMIT 1"
+                    )
+                )
+                .mappings()
+                .first()
+            )
+        if row is None:
+            return None
+        details = row["details"] or {}
+        drift = dict(details.get("drift") or {})
+        drift["checked_at"] = row["started_at"]
+        drift["report_url"] = drift.pop("latest_url", None) or details.get("report_url")
+        return drift
+
     def latest_forecast(self, target: str, day: date) -> tuple[pd.DataFrame, str, pd.Timestamp]:
         """Slots of the most recent issue for ``day``: (rows, model_version, issue_time).
 

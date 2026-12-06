@@ -14,6 +14,7 @@ data/*.parquet
 data/*.csv
 
 mlruns/
+site/
 mlartifacts/
 
 # Python

@@ -109,5 +109,6 @@ monitoring:
   mae_alert_ratio: 1.3
   consecutive_days: 3
   drift_share_threshold: 0.5
+  reports_base_url: https://ramrachai-marma.github.io/Gridsense  # drift reports (GitHub Pages)
 decision:
   reference_load: {energy_kwh: 44, power_kw: 11, window_start: "18:00", window_end: "07:00"}
