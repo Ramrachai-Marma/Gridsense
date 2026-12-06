@@ -104,12 +104,22 @@ def loader(target: str) -> Champion:
     return Champion(Constant(), f"gridsense-{target}:1")
 
 
+def no_refresh(engine: Engine, day: date) -> int:
+    return 0
+
+
+def with_price_lags(engine: Engine) -> None:
+    """Prices of the 7 lag days of TOMORROW (TODAY-6 .. TODAY), as public at the cutoff."""
+    seed_prices(engine, TOMORROW - timedelta(days=7), TODAY, 100.0)
+
+
 def test_forecast_daily_runs_once_with_as_of_cutoff(engine: Engine) -> None:
-    assert forecast_daily_flow.fn(at(9, 20), engine, loader)["status"] == "skipped"
-    early = forecast_daily_flow.fn(at(9, 20, manual=True), engine, loader)
+    with_price_lags(engine)
+    assert forecast_daily_flow.fn(at(9, 20), engine, loader, no_refresh)["status"] == "skipped"
+    early = forecast_daily_flow.fn(at(9, 20, manual=True), engine, loader, no_refresh)
     assert early["status"] == "skipped" and "before the forecast cutoff" in early["reason"]
 
-    late = forecast_daily_flow.fn(at(14, 20), engine, loader)  # GitHub started 4 h late
+    late = forecast_daily_flow.fn(at(14, 20), engine, loader, no_refresh)  # GitHub 4 h late
     assert late.get("status") is None and late["as_of"] == forecast_cutoff(TOMORROW).isoformat()
     with engine.connect() as conn:
         issues = conn.execute(text("SELECT DISTINCT issue_time_utc FROM predictions")).all()
@@ -118,18 +128,68 @@ def test_forecast_daily_runs_once_with_as_of_cutoff(engine: Engine) -> None:
     n = count(engine, "SELECT count(*) FROM predictions")
     assert n == 2 * len(day_index(TOMORROW))
 
-    again = forecast_daily_flow.fn(at(15, 20), engine, loader)
+    again = forecast_daily_flow.fn(at(15, 20), engine, loader, no_refresh)
     assert again["status"] == "skipped" and "already stored" in again["reason"]
-    forecast_daily_flow.fn(at(16, manual=True, force=True), engine, loader)  # forced redo
+    forecast_daily_flow.fn(at(16, manual=True, force=True), engine, loader, no_refresh)  # redo
     assert count(engine, "SELECT count(*) FROM predictions") == n  # no duplicates
     assert [s for s, _ in runs(engine, "forecast_daily")] == [
         "skipped", "skipped", "success", "skipped", "success"]  # fmt: skip
 
 
 def test_forecast_daily_fails_without_champion(engine: Engine) -> None:
+    with_price_lags(engine)
     with pytest.raises(RuntimeError, match="no forecast stored"):
-        forecast_daily_flow.fn(at(11), engine, lambda target: None)
+        forecast_daily_flow.fn(at(11), engine, lambda target: None, no_refresh)
     assert runs(engine, "forecast_daily")[-1][0] == "failed"
+
+
+def test_forecast_daily_refuses_empty_price_lags(engine: Engine) -> None:
+    """Dec 2026: yesterday's prices were missing and the model guessed 48 instead of 491."""
+    seed_prices(engine, TOMORROW - timedelta(days=7), TODAY - timedelta(days=1), 100.0)
+    with pytest.raises(RuntimeError, match=f"price inputs incomplete .*{TODAY}"):
+        forecast_daily_flow.fn(at(11), engine, loader, no_refresh)  # today's prices missing
+    assert runs(engine, "forecast_daily")[-1][0] == "failed"
+    assert count(engine, "SELECT count(*) FROM predictions") == 0  # nothing half-baked stored
+
+
+def test_forecast_daily_fetches_missing_prices_itself(engine: Engine) -> None:
+    calls: list[date] = []
+
+    def refresher(eng: Engine, day: date) -> int:
+        calls.append(day)
+        with_price_lags(eng)  # what Energy-Charts returns: all published before the cutoff
+        return 7 * 96
+
+    out = forecast_daily_flow.fn(at(11), engine, loader, refresher)
+    assert calls == [TOMORROW] and out["price_rows_refreshed"] == 7 * 96
+    assert forecast_stored(engine, TOMORROW)
+
+
+def test_forecast_daily_survives_a_failed_refresh(engine: Engine) -> None:
+    with_price_lags(engine)
+
+    def down(eng: Engine, day: date) -> int:
+        raise ConnectionError("energy-charts down")
+
+    out = forecast_daily_flow.fn(at(11), engine, loader, down)
+    assert "ConnectionError" in out["price_refresh_error"] and forecast_stored(engine, TOMORROW)
+
+
+def test_older_lag_day_may_miss_a_few_slots(engine: Engine) -> None:
+    from flows.forecast import missing_price_inputs
+
+    with_price_lags(engine)
+    old = day_index(TOMORROW - timedelta(days=7))
+    with engine.begin() as conn:  # 5 of 96 slots missing on the oldest lag day: ok
+        conn.execute(text("DELETE FROM prices WHERE ts_utc = ANY(:ts)"),
+                     {"ts": [t.to_pydatetime() for t in old[:5]]})  # fmt: skip
+    assert missing_price_inputs(engine, TOMORROW) == []
+    with engine.begin() as conn:  # one slot missing yesterday: not ok
+        conn.execute(
+            text("DELETE FROM prices WHERE ts_utc = :ts"),
+            {"ts": day_index(TODAY - timedelta(days=1))[0].to_pydatetime()},
+        )
+    assert missing_price_inputs(engine, TOMORROW) == [f"{TODAY - timedelta(days=1)} (95/96)"]
 
 
 # ---------------------------------------------------------------------------------- prices
