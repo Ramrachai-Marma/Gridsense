@@ -29,6 +29,7 @@ concurrency:
 
 permissions:
   contents: read
+  issues: write # promotion decision on the "GridSense alerts" issue, e-mailed by GitHub (#66)
 
 jobs:
   run:
@@ -42,6 +43,7 @@ jobs:
       GRIDSENSE_ENV: prod
       PREFECT_SERVER_ANALYTICS_ENABLED: "false"
       ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/setup

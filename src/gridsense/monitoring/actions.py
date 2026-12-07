@@ -1,8 +1,10 @@
 """Alerts and the retrain trigger: monitoring turned into action (spec Section 18, Step 8.3).
 
 * :func:`send_alert` posts a short message to ``ALERT_WEBHOOK_URL`` (Discord or Slack incoming
-  webhook; the payload carries both ``content`` and ``text``). No URL = nothing is sent; a
-  broken webhook is logged but never fails a job.
+  webhook; the payload carries both ``content`` and ``text``). Without a webhook it goes to the
+  GitHub issue "GridSense alerts" of the repository (a comment on the open one, or a new issue),
+  so GitHub e-mails it to the repository owner (decision #66). A failing channel is logged but
+  never fails a job.
 * :func:`retrain_reasons` reads a monitor result: the error rule (7-day MAE above
   ``mae_alert_ratio`` x backtest MAE for ``consecutive_days`` days) and the drift rule
   (``retrain_suggested``).
@@ -32,7 +34,10 @@ log = logging.getLogger(__name__)
 ALERT_ENV = "ALERT_WEBHOOK_URL"
 TARGETS = ("price", "ren_share")
 UNITS = {"price": "EUR/MWh", "ren_share": "pp"}
+ISSUE_TITLE = "GridSense alerts"
+API = "https://api.github.com"
 Poster = Callable[[str, dict[str, Any], dict[str, str]], int]
+Getter = Callable[[str, dict[str, str]], Any]
 
 
 def http_post(url: str, payload: dict[str, Any], headers: dict[str, str]) -> int:
@@ -42,6 +47,40 @@ def http_post(url: str, payload: dict[str, Any], headers: dict[str, str]) -> int
     req = urllib.request.Request(url, data=data, method="POST", headers=all_headers)
     with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 - fixed https URLs
         return int(resp.status)
+
+
+def http_get(url: str, headers: dict[str, str]) -> Any:
+    """GET JSON (raises on 4xx/5xx and network errors)."""
+    req = urllib.request.Request(url, headers={"User-Agent": "gridsense-monitor", **headers})
+    with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 - fixed https URLs
+        return json.loads(resp.read())
+
+
+def github() -> tuple[str, dict[str, str]] | None:
+    """(repository, API headers) from the job's GITHUB_TOKEN; None outside Actions."""
+    token, repo = os.environ.get("GITHUB_TOKEN"), os.environ.get("GITHUB_REPOSITORY")
+    if not (token and repo):
+        return None
+    return repo, {"Accept": "application/vnd.github+json", "Authorization": f"Bearer {token}",
+                  "X-GitHub-Api-Version": "2022-11-28"}  # fmt: skip
+
+
+def post_issue(message: str, post: Poster = http_post, get: Getter = http_get) -> bool:
+    """Comment on the open "GridSense alerts" issue, or open it; False without a token."""
+    gh = github()
+    if gh is None:
+        return False
+    repo, headers = gh
+    issues = get(f"{API}/repos/{repo}/issues?state=open&per_page=100", headers)
+    number = next((i["number"] for i in issues
+                   if i.get("title") == ISSUE_TITLE and "pull_request" not in i), None)  # fmt: skip
+    if number is None:
+        body = (message + "\n\n_Further alerts are added as comments. Close this issue when "
+                "handled; the next alert opens a new one._")  # fmt: skip
+        post(f"{API}/repos/{repo}/issues", {"title": ISSUE_TITLE, "body": body}, headers)
+    else:
+        post(f"{API}/repos/{repo}/issues/{number}/comments", {"body": message}, headers)
+    return True
 
 
 def run_url() -> str | None:
@@ -60,20 +99,26 @@ def format_alert(title: str, lines: Iterable[str], url: str | None = None) -> st
 
 
 def send_alert(
-    title: str, lines: Iterable[str], url: str | None = None, post: Poster = http_post
+    title: str,
+    lines: Iterable[str],
+    url: str | None = None,
+    post: Poster = http_post,
+    get: Getter = http_get,
 ) -> bool:
-    """Send an alert to ``ALERT_WEBHOOK_URL``; True if it was delivered."""
+    """Send an alert (webhook, else GitHub issue); True if it was delivered."""
     message = format_alert(title, lines, url if url is not None else run_url())
     hook = os.environ.get(ALERT_ENV, "").strip()
-    if not hook:
-        log.info("no %s set, alert not sent:\n%s", ALERT_ENV, message)
-        return False
     try:
-        post(hook, {"content": message[:1900], "text": message}, {})
+        if hook:
+            post(hook, {"content": message[:1900], "text": message}, {})
+            return True
+        if post_issue(message, post, get):
+            return True
     except Exception:  # noqa: BLE001 - an alert must never fail the job
-        log.exception("alert could not be delivered")
+        log.exception("alert could not be delivered:\n%s", message)
         return False
-    return True
+    log.info("no %s and no GITHUB_TOKEN, alert only logged:\n%s", ALERT_ENV, message)
+    return False
 
 
 # ---------------------------------------------------------------------------- retrain trigger
@@ -135,12 +180,12 @@ def decide_retrain(
 
 def dispatch_workflow(workflow: str, inputs: dict[str, str], post: Poster = http_post) -> None:
     """Start ``workflow`` on the current branch via the GitHub API (workflow_dispatch)."""
-    token, repo = os.environ.get("GITHUB_TOKEN"), os.environ.get("GITHUB_REPOSITORY")
-    if not (token and repo):
+    gh = github()
+    if gh is None:
         raise RuntimeError("GITHUB_TOKEN / GITHUB_REPOSITORY missing: cannot start " + workflow)
-    url = f"https://api.github.com/repos/{repo}/actions/workflows/{workflow}/dispatches"
-    status = post(url, {"ref": os.environ.get("GITHUB_REF_NAME") or "main", "inputs": inputs},
-                  {"Accept": "application/vnd.github+json", "Authorization": f"Bearer {token}",
-                   "X-GitHub-Api-Version": "2022-11-28"})  # fmt: skip
+    repo, headers = gh
+    url = f"{API}/repos/{repo}/actions/workflows/{workflow}/dispatches"
+    ref = os.environ.get("GITHUB_REF_NAME") or "main"
+    status = post(url, {"ref": ref, "inputs": inputs}, headers)
     if status != 204:
         raise RuntimeError(f"dispatch of {workflow} answered HTTP {status}")

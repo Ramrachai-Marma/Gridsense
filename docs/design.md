@@ -157,7 +157,9 @@ the dashboard "Model & data" page shows the share, empty inputs and the report l
 ### Alerts and triggered retraining (Step 8.3, #66)
 - **Failure alerts:** workflow `alerts` runs on `workflow_run` of every GridSense workflow; if
   one ends with `failure` it posts the workflow, the failed job / step, trigger, commit and run
-  link to `ALERT_WEBHOOK_URL` (Discord or Slack incoming webhook, optional secret).
+  link to `ALERT_WEBHOOK_URL` (Discord or Slack incoming webhook, optional secret). Without
+  that secret every alert (failures, rule alerts, promotion decisions) becomes a comment on the
+  open GitHub issue "GridSense alerts" (or opens it), and GitHub e-mails it to the owner.
 - **Rule alerts:** the monitor job checks the error rule (7-day MAE > 1.3 x backtest MAE for 3
   days in a row) and the drift rule (drift share >= 0.5). If one fires it posts the values
   and what it did about it.

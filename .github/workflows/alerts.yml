@@ -1,7 +1,8 @@
 # Failure alerts (Step 8.3, decision #66): when any GridSense workflow ends with "failure", post
 # the workflow name, the failed job and step, the commit and a link to the run to
-# ALERT_WEBHOOK_URL (Discord or Slack incoming webhook). No secret = the alert is only logged.
-# Rule alerts (error / drift) are sent by the monitor job itself.
+# ALERT_WEBHOOK_URL (Discord or Slack incoming webhook) or, without that secret, to the
+# GitHub issue "GridSense alerts" (GitHub e-mails it to the owner). Rule alerts (error / drift)
+# and promotion decisions are sent by the monitor and retrain jobs themselves.
 name: alerts
 
 on:
@@ -11,6 +12,7 @@ on:
 
 permissions:
   actions: read
+  issues: write
 
 jobs:
   notify:
@@ -36,10 +38,21 @@ jobs:
           msg=$(printf '**GridSense: workflow failed: %s**\n- reason: job / step failed: %s\n- trigger: %s on %s, commit %s (%s)\n%s' \
             "$NAME" "${failed:-unknown}" "$EVENT" "$BRANCH" "${SHA:0:7}" "$TITLE" "$RUN_URL")
           echo "$msg"
-          if [ -z "$ALERT_WEBHOOK_URL" ]; then
-            echo "::notice title=alert not sent::ALERT_WEBHOOK_URL is not set"
+          if [ -n "$ALERT_WEBHOOK_URL" ]; then
+            jq -n --arg m "$msg" '{content: $m[0:1900], text: $m}' \
+              | curl -fsS -X POST -H "Content-Type: application/json" --data @- "$ALERT_WEBHOOK_URL" \
+              || echo "::warning title=alert not delivered::the webhook did not accept the message"
             exit 0
           fi
-          jq -n --arg m "$msg" '{content: $m[0:1900], text: $m}' \
-            | curl -fsS -X POST -H "Content-Type: application/json" --data @- "$ALERT_WEBHOOK_URL" \
-            || echo "::warning title=alert not delivered::the webhook did not accept the message"
+          # No webhook: comment on the open "GridSense alerts" issue (or open it); GitHub e-mails
+          # new issues and comments to the repository owner.
+          number=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 100 --json number,title \
+            --jq '[.[] | select(.title == "GridSense alerts")][0].number // empty')
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --repo "$GITHUB_REPOSITORY" --body "$msg" \
+              || echo "::warning title=alert not delivered::could not comment on issue #$number"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "GridSense alerts" \
+              --body "$msg"$'\n\n'"_Further alerts are added as comments. Close this issue when handled; the next alert opens a new one._" \
+              || echo "::warning title=alert not delivered::could not open the alerts issue"
+          fi

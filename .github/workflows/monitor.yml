@@ -34,6 +34,7 @@ concurrency:
 permissions:
   contents: write # commit reports/daily_summary.csv (bot commit, decision #63)
   actions: write # start the retrain workflow when a rule fires (Step 8.3, decision #66)
+  issues: write # alerts on the "GridSense alerts" issue, e-mailed by GitHub (#66)
 
 jobs:
   run:

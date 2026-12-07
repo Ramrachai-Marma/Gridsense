@@ -48,10 +48,51 @@ def test_cooldown_blocks_a_second_retrain() -> None:
     assert decide_retrain(["x"], NOW - timedelta(days=7), NOW, 7)["action"] == "trigger"
 
 
-def test_alert_without_webhook_is_only_logged(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_alert_without_any_channel_is_only_logged(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("ALERT_WEBHOOK_URL", raising=False)
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
     post = Recorder()
     assert send_alert("t", ["a"], url="", post=post) is False and post.calls == []
+
+
+def github_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ALERT_WEBHOOK_URL", raising=False)
+    monkeypatch.setenv("GITHUB_TOKEN", "tok")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
+
+
+def test_without_webhook_the_alert_opens_the_github_issue(monkeypatch: pytest.MonkeyPatch) -> None:
+    """GitHub e-mails new issues and comments to the repository owner."""
+    github_env(monkeypatch)
+    post = Recorder(201)
+    other = [{"number": 3, "title": "something else"},
+             {"number": 4, "title": "GridSense alerts", "pull_request": {}}]  # fmt: skip
+    assert send_alert("monitor rule fired", ["a"], url="", post=post, get=lambda u, h: other)
+    url, payload, headers = post.calls[0]
+    assert url == "https://api.github.com/repos/owner/repo/issues"
+    assert payload["title"] == "GridSense alerts" and payload["body"].startswith(
+        "**GridSense: monitor rule fired**\n- a\n\n_Further alerts"
+    )
+    assert headers["Authorization"] == "Bearer tok"
+
+
+def test_later_alerts_comment_on_the_open_issue(monkeypatch: pytest.MonkeyPatch) -> None:
+    github_env(monkeypatch)
+    post = Recorder(201)
+    open_issue = [{"number": 7, "title": "GridSense alerts"}]
+    assert send_alert("retrain", ["b"], url="", post=post, get=lambda u, h: open_issue)
+    url, payload, _ = post.calls[0]
+    assert url == "https://api.github.com/repos/owner/repo/issues/7/comments"
+    assert payload == {"body": "**GridSense: retrain**\n- b"}
+
+
+def test_github_issue_failure_never_fails_the_job(monkeypatch: pytest.MonkeyPatch) -> None:
+    github_env(monkeypatch)
+
+    def forbidden(url: str, headers: dict[str, str]) -> Any:
+        raise OSError("HTTP 403")
+
+    assert send_alert("t", ["a"], post=Recorder(), get=forbidden) is False
 
 
 def test_alert_goes_to_discord_and_slack_format(monkeypatch: pytest.MonkeyPatch) -> None:
