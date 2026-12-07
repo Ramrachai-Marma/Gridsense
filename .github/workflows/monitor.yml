@@ -1,4 +1,4 @@
-# Daily live-error and drift check (Steps 7.2, 8.1, 8.2; decisions #53, #63, #64). Cron is UTC and fires at every time that can fall into the
+# Daily live-error and drift check (Steps 7.2, 8.1-8.3; decisions #53, #63, #64, #66, #67). Cron is UTC and fires at every time that can fall into the
 # job's Europe/Berlin window in summer (UTC+2) or winter (UTC+1); flows/schedule.py runs the job
 # only inside that window and skips work already done. "Run workflow" (manual) ignores the
 # window; tick "force" to redo work that is already done.
@@ -32,7 +32,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write # commit reports/daily_summary.csv (bot commit, decision #63)
+  contents: read # no commits: reports go to GitHub Pages as an artifact (decision #67)
   actions: write # start the retrain workflow when a rule fires (Step 8.3, decision #66)
   issues: write # alerts on the "GridSense alerts" issue, e-mailed by GitHub (#66)
 
@@ -52,13 +52,24 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/setup
-      - name: Fetch the published drift reports (archive of the last 30 days)
+      - name: Download the published site (drift archive and daily summary)
+        # The site is deployed as a Pages artifact, not kept in git (decision #67): the previous
+        # reports are fetched from the live site, so the 30-day archive carries over.
+        env:
+          BASE: https://ramrachai-marma.github.io/Gridsense
         run: |
-          mkdir -p site
-          if git fetch --quiet --depth 1 origin gh-pages 2>/dev/null; then
-            git archive FETCH_HEAD | tar -x -C site
-          fi
-          echo "DRIFT_BEFORE=$(sha256sum site/drift/latest.json 2>/dev/null | cut -c1-64)" >> "$GITHUB_ENV"
+          mkdir -p site/drift
+          curl -fsSL "$BASE/daily_summary.csv" -o site/daily_summary.csv || rm -f site/daily_summary.csv
+          days=$(curl -fsSL "$BASE/index.html" | grep -o "drift/[0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}\.html" | sort -u || true)
+          for page in $days; do
+            day=${page#drift/}; day=${day%.html}
+            curl -fsSL "$BASE/drift/$day.html" -o "site/drift/$day.html" || rm -f "site/drift/$day.html"
+            curl -fsSL "$BASE/drift/$day.json" -o "site/drift/$day.json" || rm -f "site/drift/$day.json"
+          done
+          for name in latest.html latest.json; do
+            curl -fsSL "$BASE/drift/$name" -o "site/drift/$name" || rm -f "site/drift/$name"
+          done
+          echo "downloaded $(ls site/drift | wc -l) report files"
 
       - name: Run monitor
         env:
@@ -71,47 +82,14 @@ jobs:
           if [ -n "$DRIFT_THRESHOLD" ]; then extra+=(--drift-threshold "$DRIFT_THRESHOLD"); fi
           uv run --no-sync python -m flows.monitor ${{ inputs.force && '--force' || '' }} ${{ inputs.scheduled && '--scheduled' || '' }} "${extra[@]}" 2>&1 | tee job.log
 
-      - name: Commit the daily summary
-        # GITHUB_TOKEN pushes start no new workflow runs, and [skip ci] says so explicitly:
-        # the daily bot commit never runs CI or redeploys the API. It also counts as repository
-        # activity, so GitHub keeps the scheduled workflows enabled.
-        run: |
-          if git diff --quiet -- reports/daily_summary.csv && [ -z "$(git status --porcelain -- reports/daily_summary.csv)" ]; then
-            echo "daily summary unchanged, nothing to commit"
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add reports/daily_summary.csv
-          git commit -m "chore(monitor): daily summary $(TZ=Europe/Berlin date +%F) [skip ci]"
-          for attempt in 1 2 3; do
-            git pull --rebase --quiet origin "${GITHUB_REF_NAME}" && git push --quiet origin "HEAD:${GITHUB_REF_NAME}" && exit 0
-            sleep 5
-          done
-          echo "::error title=summary commit failed::could not push reports/daily_summary.csv"
-          exit 1
-
-      - name: Publish the drift report to GitHub Pages
-        # always(): a red monitor run (e.g. drift failed) must not hide a report that was written.
-        # The gh-pages branch is replaced by one commit each time (no history), so 30 days of
-        # ~4 MB Evidently reports never pile up in git.
-        if: always()
-        env:
-          TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          now=$(sha256sum site/drift/latest.json 2>/dev/null | cut -c1-64)
-          if [ -z "$now" ] || [ "$now" = "$DRIFT_BEFORE" ]; then
-            echo "no new drift report to publish"
-            exit 0
-          fi
-          cd site
-          git init -q -b gh-pages
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          git commit -q -m "drift report $(TZ=Europe/Berlin date +%F)"
-          git push -q -f "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" gh-pages
-          echo "published: https://ramrachai-marma.github.io/Gridsense/drift/latest.html"
+      - name: Upload the site for GitHub Pages
+        # always(): a red monitor run (e.g. drift failed) must not hide what was written.
+        # Only when the site has an index (i.e. a drift report exists, now or from before).
+        id: site
+        if: always() && hashFiles('site/index.html') != ''
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
 
       - name: Report the error as an annotation
         if: failure()
@@ -119,3 +97,22 @@ jobs:
           # last log lines as an annotation: readable on the run page without downloading logs
           msg=$(grep -v ' | INFO ' job.log | tail -n 25 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
           echo "::error title=monitor failed::$msg"
+    outputs:
+      site: ${{ steps.site.outcome }}
+
+  pages:
+    # Deploy the site with GitHub's Pages deployment: no gh-pages branch, no bot commits
+    # (decision #67). Settings -> Pages -> Source must be "GitHub Actions".
+    needs: run
+    if: always() && needs.run.outputs.site == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4

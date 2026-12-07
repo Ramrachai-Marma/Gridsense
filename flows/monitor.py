@@ -4,11 +4,11 @@ Window ``schedules.monitor`` (17:00 Europe/Berlin, after prices and evaluation);
 already ran today. For each target the evaluated days of the last 30 days are assessed with
 :mod:`gridsense.monitoring.performance` (rolling 7-day MAE / champion backtest MAE, alert after
 ``monitoring.consecutive_days`` degraded days in a row). The latest state goes to
-``pipeline_runs`` and every assessed day to ``reports/daily_summary.csv``, which the monitor
-workflow commits (``[skip ci]``). Then the data drift check (:mod:`gridsense.monitoring.drift`,
-Step 8.2) writes the Evidently report into ``site/`` for GitHub Pages and stores its summary
-(``drift``, ``report_url``). If the drift check fails, the performance results are kept and the
-run still ends red.
+``pipeline_runs`` and every assessed day to ``site/daily_summary.csv``, which the monitor
+workflow publishes on GitHub Pages with the drift reports (no commit, decision #67). Then the
+data drift check (:mod:`gridsense.monitoring.drift`, Step 8.2) writes the Evidently report
+into ``site/`` and stores its summary (``drift``, ``report_url``). If the drift check fails,
+the performance results are kept and the run still ends red.
 
 Step 8.3: if the error rule or the drift rule fires, the run sends an alert
 (``ALERT_WEBHOOK_URL``) and - outside the cooldown - starts the ``retrain`` workflow, which
@@ -54,9 +54,9 @@ from gridsense.monitoring.performance import (
 
 log = logging.getLogger(__name__)
 
-SUMMARY_PATH = Path("reports/daily_summary.csv")
-SUMMARY_DAYS = 30
 SITE_DIR = Path("site")  # published to GitHub Pages by the monitor workflow
+SUMMARY_PATH = SITE_DIR / "daily_summary.csv"
+SUMMARY_DAYS = 30
 DriftRunner = Callable[[Engine, date, Path], dict[str, Any]]
 Trigger = Callable[[dict[str, str]], None]
 Alert = Callable[[str, list[str]], bool]

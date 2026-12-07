@@ -131,9 +131,10 @@ the champion's walk-forward backtest MAE. Above `monitoring.mae_alert_ratio` (1.
 `degraded`; `monitoring.consecutive_days` (3) degraded calendar days in a row are an `alert` (a
 day without evaluation breaks the streak); without a backtest MAE or evaluations: `no data`.
 The `monitor` job (17:00) stores the latest state per target in `pipeline_runs` and upserts
-one row per day and target of the last 30 days into `reports/daily_summary.csv` (date, target,
-model, MAE, baseline MAE, coverage, 7-day MAE, backtest MAE, ratio, status). If the file
-changed, the workflow commits it as `github-actions[bot]` with `[skip ci]`. `GET
+one row per day and target of the last 30 days into `site/daily_summary.csv` (date, target,
+model, MAE, baseline MAE, coverage, 7-day MAE, backtest MAE, ratio, status), published on
+GitHub Pages with the drift reports
+(https://ramrachai-marma.github.io/Gridsense/daily_summary.csv); no commit (#67). `GET
 /api/v1/metrics/daily` returns the same per-day status plus the rule (`monitoring`), and the
 dashboard Performance page shows the 7-day line, the alert limit and a status badge.
 Notifications and the retrain trigger follow in Step 8.3.
@@ -149,8 +150,10 @@ forecasts appear after the cutoff) and is listed as `unused_columns`, not counte
 model was trained with but has no live values cannot be tested; it counts as drifted and is
 listed as `empty_columns` (#65). `drift_share` = drifted / used columns; `retrain_suggested` at
 `monitoring.drift_share_threshold` (0.5). The monitor job writes `site/drift/<day>.html|json`,
-`latest.html|json` and `index.html` (last 30 days kept) and publishes `site/` as a single
-commit on the `gh-pages` branch: https://ramrachai-marma.github.io/Gridsense/ . The summary
+`latest.html|json` and `index.html` (last 30 days kept) and deploys `site/` with GitHub's
+Pages deployment (`upload-pages-artifact` + `deploy-pages`, Pages source "GitHub Actions"),
+so no branch and no commit hold the reports (#67); the previous reports are downloaded from
+the live site at the start of each run: https://ramrachai-marma.github.io/Gridsense/ . The summary
 goes to `pipeline_runs` (`drift`, `report_url`); `GET /api/v1/model` returns it as `drift`, and
 the dashboard "Model & data" page shows the share, empty inputs and the report link.
 

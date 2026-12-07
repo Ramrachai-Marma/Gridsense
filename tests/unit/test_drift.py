@@ -101,6 +101,7 @@ def test_site_keeps_latest_and_the_last_30_days(tmp_path: Path) -> None:
     assert index.index("2027-01-07") < index.index("2026-12-09")  # newest first
     assert "retrain suggested" in index and "2026-12-08" not in index
     assert (tmp_path / ".nojekyll").exists()
+    assert "href='daily_summary.csv'" in index  # the performance summary lives on the site too
 
 
 def test_report_urls() -> None:

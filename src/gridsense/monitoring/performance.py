@@ -8,8 +8,9 @@ the 7 calendar days up to it) is divided by the champion's walk-forward backtest
   (a day without evaluation breaks the streak)
 * no backtest MAE or no evaluations                          -> ``no data``
 
-``monitor`` writes the per-day result to ``reports/daily_summary.csv`` (one row per day and
-target, re-runs replace rows) and the API serves it to the dashboard (``/metrics/daily``).
+``monitor`` writes the per-day result to ``site/daily_summary.csv`` on GitHub Pages (one row
+per day and target, re-runs replace rows); the API computes the same states for the
+dashboard (``/metrics/daily``).
 Notifications and the retrain trigger use the ``alert`` state (Step 8.3).
 """
 
@@ -139,7 +140,7 @@ def champion_backtest_mae(target: str) -> float | None:
 
 
 def summary_rows(assessed: pd.DataFrame, target: str) -> pd.DataFrame:
-    """Rows for ``reports/daily_summary.csv``."""
+    """Rows for ``daily_summary.csv``."""
     if assessed.empty:
         return pd.DataFrame(columns=SUMMARY_COLUMNS)
     out = pd.DataFrame({
