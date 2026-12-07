@@ -1,0 +1,39 @@
+# Monthly free-tier usage report (Step 8.4): Neon database size and rows / size per table, stored
+# in pipeline_runs and published by the monitor job as usage.csv on GitHub Pages. Above 70 % of
+# the 1 GB free storage the run shows a warning annotation and sends an alert (GitHub issue
+# "GridSense alerts", e-mailed). "Run workflow" re-runs it; tick "force" within the same month.
+name: usage
+
+on:
+  schedule:
+    - cron: "0 6 1 * *" # 1st of every month, 07:00 / 08:00 Berlin
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Report again although this month is already reported
+        type: boolean
+        default: false
+
+concurrency:
+  group: usage
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write # alert on the "GridSense alerts" issue when storage passes 70 %
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      GRIDSENSE_ENV: prod
+      PREFECT_SERVER_ANALYTICS_ENABLED: "false"
+      ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup
+      - name: Report Neon usage
+        run: uv run --no-sync python -m flows.usage --manual ${{ inputs.force && '--force' || '' }}

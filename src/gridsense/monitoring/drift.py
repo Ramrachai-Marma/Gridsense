@@ -228,7 +228,8 @@ def _write_index(site: Path, folder: Path) -> None:
         "text-align:left}</style></head><body><h1>GridSense data drift reports</h1>"
         f"<p><a href='{DRIFT_DIR}/latest.html'>Latest report</a> · "
         f"<a href='{DRIFT_DIR}/latest.json'>latest summary (JSON)</a> · "
-        "<a href='daily_summary.csv'>daily performance summary (CSV)</a></p>"
+        "<a href='daily_summary.csv'>daily performance summary (CSV)</a> · "
+        "<a href='usage.csv'>monthly free-tier usage (CSV)</a></p>"
         "<table><tr><th>Day</th><th>Drift share</th><th>Drifted columns</th><th>Status</th></tr>"
         + "".join(rows)
         + "</table><p>Reference: the champion's training window. Current: the last 7 "

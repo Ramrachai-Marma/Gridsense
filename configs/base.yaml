@@ -109,6 +109,8 @@ monitoring:
   mae_alert_ratio: 1.3
   consecutive_days: 3
   drift_share_threshold: 0.5
+  neon_storage_limit_mb: 1024  # Neon free plan: 1 GB per project (Step 8.4)
+  storage_warn_share: 0.7     # monthly usage report warns above 70 % of the limit
   retrain_cooldown_days: 7  # no triggered retrain within 7 days of the last one (#66)
   reports_base_url: https://ramrachai-marma.github.io/Gridsense  # drift reports (GitHub Pages)
 decision:

@@ -492,3 +492,36 @@ def test_triggered_retrain_reports_the_promotion_decision(
     assert title == "retrain 2026-W49 (triggered by monitor)" and out["alert_sent"] is True
     assert lines[0] == "price: v8 vs champion v7: REJECTED - MAE not better"
     assert lines[-1] == "trigger: data drift: 60% of features drifted"
+
+
+def test_usage_reports_once_a_month_and_warns_above_the_limit(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Step 8.4: Neon size + rows per table, monthly, warning at 70 % of the free storage."""
+    from flows.usage import usage
+    from gridsense.monitoring.usage import write_usage
+
+    seed_prices(engine, TODAY - timedelta(days=1), TODAY, 100.0)
+    alerts: list[list[str]] = []
+
+    def notify(title: str, lines: list[str]) -> bool:
+        alerts.append(lines)
+        return True
+
+    out = usage.fn(at(7, manual=True), engine, notify)
+    prices = next(t for t in out["tables"] if t["table"] == "prices")
+    assert prices["rows"] == count(engine, "SELECT count(*) FROM prices") > 0
+    assert out["db_mb"] > 0 and out["limit_mb"] == 1024 and out["warning"] is False
+    assert alerts == []  # a test database is far below 70 % of 1 GB
+    again = usage.fn(at(8, manual=True), engine, notify)
+    assert again["status"] == "skipped" and "2026-12" in again["reason"]
+
+    monkeypatch.setattr("gridsense.config.settings.monitoring.neon_storage_limit_mb", 1.0)
+    full = usage.fn(at(9, manual=True, force=True), engine, notify)
+    assert full["warning"] is True and full["used_share"] > 0.7 and full["alert_sent"] is True
+    assert "Neon storage" in alerts[0][0] and alerts[0][1].startswith("largest: ")
+
+    path = tmp_path / "usage.csv"
+    assert write_usage(engine, path) == 2 * len(out["tables"])  # two successful reports
+    header = path.read_text(encoding="utf-8").splitlines()[0]
+    assert header == "month,checked_at,table,rows,table_mb,db_mb,limit_mb,used_share"

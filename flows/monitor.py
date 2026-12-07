@@ -51,6 +51,7 @@ from gridsense.monitoring.performance import (
     summary_rows,
     upsert_summary,
 )
+from gridsense.monitoring.usage import write_usage
 
 log = logging.getLogger(__name__)
 
@@ -156,6 +157,10 @@ def monitor(
         frames = [r for r in rows if not r.empty]
         details["summary_changed"] = bool(frames) and upsert_summary(
             summary_path, pd.concat(frames, ignore_index=True))  # fmt: skip
+        try:  # monthly Neon usage reports (Step 8.4), published next to the summary
+            details["usage_rows"] = write_usage(engine, summary_path.parent / "usage.csv")
+        except Exception:  # noqa: BLE001 - a missing usage table must not stop monitoring
+            log.exception("usage.csv not written")
         try:
             found = drift(engine, ctx.today, site_dir)
         except Exception as exc:  # noqa: BLE001 - keep the performance results, fail below

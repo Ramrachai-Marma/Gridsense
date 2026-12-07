@@ -7,7 +7,7 @@ name: alerts
 
 on:
   workflow_run:
-    workflows: [ci, deploy, ingest_forecasts, forecast_daily, ingest_prices, evaluate_daily, monitor, retrain, rollback]
+    workflows: [ci, deploy, ingest_forecasts, forecast_daily, ingest_prices, evaluate_daily, monitor, retrain, rollback, usage]
     types: [completed]
 
 permissions:

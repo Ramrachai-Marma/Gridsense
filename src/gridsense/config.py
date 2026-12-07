@@ -154,6 +154,8 @@ class MonitoringConfig(BaseModel):
     consecutive_days: int
     drift_share_threshold: float
     retrain_cooldown_days: int = 7
+    neon_storage_limit_mb: float = 1024
+    storage_warn_share: float = 0.7
     reports_base_url: str = "https://ramrachai-marma.github.io/Gridsense"  # GitHub Pages
 
 
