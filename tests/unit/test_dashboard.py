@@ -267,3 +267,17 @@ def test_footer_has_attribution_and_hosting_note() -> None:
     for source in ("SMARD.de", "energy-charts.info", "Open-Meteo"):
         assert source in text
     assert "free hosting" in text
+
+
+def test_dashboard_uses_material_icons_not_emoji() -> None:
+    """Professional, theme-coloured icons (Material Symbols) instead of emoji."""
+    source = Path(dashboard.__file__).read_text(encoding="utf-8")
+    emoji = [ch for ch in source if 0x1F300 <= ord(ch) <= 0x1FAFF or 0x2600 <= ord(ch) <= 0x27BF]
+    assert emoji == []
+    assert source.count('icon=":material/') == 6 and 'page_icon=":material/bolt:"' in source
+
+
+def test_pipeline_status_colours() -> None:
+    assert dashboard.status_style("success").startswith("color: #1a7f37")
+    assert dashboard.status_style("failed").startswith("color: #cf222e")
+    assert dashboard.status_style("skipped").startswith("color: #6e7781")

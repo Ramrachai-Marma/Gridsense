@@ -154,7 +154,7 @@ def api() -> Api:
     return Api(
         setting("GRIDSENSE_API_URL", "http://localhost:8000"),
         setting("GRIDSENSE_API_KEY"),
-        on_wait=lambda s: notice.info(f"{WAKING} ({s:.0f} s)", icon="⏳"),
+        on_wait=lambda s: notice.info(f"{WAKING} ({s:.0f} s)", icon=":material/hourglass_top:"),
         on_ready=notice.empty,
     )
 
@@ -501,6 +501,15 @@ def drift_section(drift: dict[str, Any] | None, link: str | None) -> None:
                     "champion's training window · current: the last 7 forecast days)")  # fmt: skip
 
 
+STATUS_COLORS = {"success": "#1a7f37", "failed": "#cf222e", "waiting": "#9a6700",
+                 "skipped": "#6e7781"}  # fmt: skip
+
+
+def status_style(status: str) -> str:
+    """CSS for a pipeline status cell: coloured, bold text instead of emoji."""
+    return f"color: {STATUS_COLORS.get(status, '#6e7781')}; font-weight: 600"
+
+
 def model_page(client: Api | None = None) -> None:
     """Page 4: champion info, SHAP drivers, drift report, pipeline status, data attribution."""
     client = client or api()
@@ -550,9 +559,9 @@ def model_page(client: Api | None = None) -> None:
         for col in ("started_at", "finished_at"):
             runs[col] = pd.to_datetime(runs[col], utc=True).dt.tz_convert(TZ).dt.strftime(
                 "%Y-%m-%d %H:%M")  # fmt: skip
-        runs["status"] = runs["status"].map(lambda s: ("✅ " if s == "success" else "❌ ") + s)
-        st.dataframe(runs.rename(columns={"flow_name": "flow", "started_at": "started",
-                                          "finished_at": "finished"}),
+        table = runs.rename(columns={"flow_name": "flow", "started_at": "started",
+                                     "finished_at": "finished"})  # fmt: skip
+        st.dataframe(table.style.map(status_style, subset=["status"]),
                      hide_index=True, width="stretch")  # fmt: skip
     else:
         st.info("No pipeline runs recorded yet.")
@@ -571,12 +580,12 @@ def model_page(client: Api | None = None) -> None:
 
 def main() -> None:
     """Page router."""
-    st.set_page_config(page_title="GridSense", page_icon="⚡", layout="wide")
+    st.set_page_config(page_title="GridSense", page_icon=":material/bolt:", layout="wide")
     pages = [
-        st.Page(tomorrow_page, title="Tomorrow", icon="📈", default=True),
-        st.Page(plan_page, title="Plan a load", icon="🔌"),
-        st.Page(performance_page, title="Performance", icon="🎯"),
-        st.Page(model_page, title="Model & data", icon="🧠"),
+        st.Page(tomorrow_page, title="Tomorrow", icon=":material/show_chart:", default=True),
+        st.Page(plan_page, title="Plan a load", icon=":material/schedule:"),
+        st.Page(performance_page, title="Performance", icon=":material/monitoring:"),
+        st.Page(model_page, title="Model & data", icon=":material/database:"),
     ]
     st.navigation(pages).run()
 
