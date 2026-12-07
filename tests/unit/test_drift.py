@@ -109,3 +109,31 @@ def test_report_urls() -> None:
         "report_url": "https://x.github.io/Gridsense/drift/2026-12-07.html",
         "latest_url": "https://x.github.io/Gridsense/drift/latest.html",
     }
+
+
+def test_index_shows_status_cards_and_performance(tmp_path: Path) -> None:
+    """Landing page: drift and live-performance cards, links to dashboard and repository."""
+    (tmp_path / "daily_summary.csv").write_text(
+        "date,target,model_version,mae,baseline_mae,coverage,mae_7d,backtest_mae,ratio,status\n"
+        "2026-12-06,price,v,90.000,95.000,0.700,150.000,27.711,5.413,alert\n"
+        "2026-12-07,price,v,80.000,95.000,0.700,160.741,27.711,5.801,alert\n"
+        "2026-12-07,ren_share,v,9.000,20.000,0.800,9.500,8.999,1.056,ok\n",
+        encoding="utf-8",
+    )
+    summary = {"drift_share": 0.615, "n_drifted": 16, "n_columns": 26, "threshold": 0.5,
+               "retrain_suggested": True, "empty_columns": ["load_fc_mw"]}  # fmt: skip
+    write_site(tmp_path, DAY, DriftResult(summary, "<html>r</html>"))
+    index = (tmp_path / "index.html").read_text(encoding="utf-8")
+    assert "<title>GridSense · Model monitoring</title>" in index
+    assert "62%" in index and "16 / 26" in index and "retraining suggested at ≥ 50%" in index
+    assert "Day-ahead price · 7-day MAE" in index and "160.741" in index  # latest row wins
+    assert "150.000" not in index and "pill bad'>alert" in index and "pill ok'>ok" in index
+    assert "https://gridsense-forecast.streamlit.app" in index and "github.com/" in index
+    assert "prefers-color-scheme:dark" in index and "name='viewport'" in index
+
+
+def test_index_without_performance_summary(tmp_path: Path) -> None:
+    write_site(tmp_path, DAY, DriftResult({"drift_share": 0.1, "n_drifted": 1, "n_columns": 4,
+                                           "retrain_suggested": False}, None))  # fmt: skip
+    index = (tmp_path / "index.html").read_text(encoding="utf-8")
+    assert "Day-ahead price · 7-day MAE" not in index and "pill ok'>ok" in index

@@ -19,6 +19,7 @@ publishes on GitHub Pages: ``drift/latest.html|json``, a dated copy per day (the
 
 from __future__ import annotations
 
+import csv
 import html
 import json
 import logging
@@ -213,27 +214,147 @@ def _no_report_html(summary: dict[str, Any]) -> str:
             f"columns: {html.escape(cols)}</p></body></html>")  # fmt: skip
 
 
+REPO_URL = "https://github.com/Ramrachai-Marma/Gridsense"
+DASHBOARD_URL = "https://gridsense-forecast.streamlit.app"
+TARGET_LABELS = {"price": ("Day-ahead price", "EUR/MWh"), "ren_share": ("Renewable share", "pp")}
+PERF_STYLE = {"ok": "ok", "degraded": "warn", "alert": "bad"}
+
+PAGE_CSS = """
+:root{--bg:#f6f7f9;--card:#fff;--text:#1d2330;--muted:#5d6676;--line:#e3e6eb;--accent:#1f6feb;
+--ok:#1a7f37;--ok-bg:#dafbe1;--warn:#9a6700;--warn-bg:#fff8c5;--bad:#cf222e;--bad-bg:#ffebe9}
+@media (prefers-color-scheme:dark){:root{--bg:#0d1117;--card:#161b22;--text:#e6edf3;
+--muted:#9198a1;--line:#30363d;--accent:#4493f8;--ok:#3fb950;--ok-bg:#12261e;--warn:#d29922;
+--warn-bg:#272115;--bad:#f85149;--bad-bg:#2d1517}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);line-height:1.5;
+font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:1040px;margin:0 auto;padding:32px 20px 48px}
+header{display:flex;flex-wrap:wrap;gap:16px;justify-content:space-between;align-items:flex-end;
+margin-bottom:24px}
+h1{font-size:26px;margin:0}
+h2{font-size:17px;margin:32px 0 12px}
+.sub{color:var(--muted);margin:4px 0 0}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+.nav a{display:inline-block;margin-left:8px;padding:6px 12px;border:1px solid var(--line);
+border-radius:8px;background:var(--card);font-weight:500}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+.label{color:var(--muted);font-size:13px}
+.value{font-size:26px;font-weight:650;margin:4px 0}
+.note{color:var(--muted);font-size:13px}
+.pill{display:inline-block;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:600}
+.ok{color:var(--ok);background:var(--ok-bg)}
+.warn{color:var(--warn);background:var(--warn-bg)}
+.bad{color:var(--bad);background:var(--bad-bg)}
+.buttons a{display:inline-block;margin:0 8px 8px 0;padding:8px 14px;border-radius:8px;
+border:1px solid var(--line);background:var(--card);font-weight:500}
+.buttons a.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);
+border-radius:12px;overflow:hidden}
+th,td{padding:10px 14px;text-align:left;border-bottom:1px solid var(--line)}
+th{font-size:13px;color:var(--muted);font-weight:600}
+tr:last-child td{border-bottom:0}
+tbody tr:hover{background:var(--bg)}
+footer{margin-top:32px;color:var(--muted);font-size:13px}
+"""
+
+
+def _pill(text: str, style: str) -> str:
+    return f"<span class='pill {style}'>{html.escape(text)}</span>"
+
+
+def _drift_pill(s: dict[str, Any]) -> str:
+    return _pill("retrain suggested", "warn") if s.get("retrain_suggested") else _pill("ok", "ok")
+
+
+def _latest_performance(site: Path) -> dict[str, dict[str, str]]:
+    """Latest row per target of ``daily_summary.csv`` (empty if the file is missing)."""
+    path = site / "daily_summary.csv"
+    if not path.exists():
+        return {}
+    latest: dict[str, dict[str, str]] = {}
+    with path.open(encoding="utf-8", newline="") as f:
+        for row in csv.DictReader(f):
+            target = row.get("target", "")
+            if target and row.get("date", "") >= latest.get(target, {}).get("date", ""):
+                latest[target] = row
+    return latest
+
+
+def _performance_cards(site: Path) -> str:
+    cards = []
+    for target, row in _latest_performance(site).items():
+        name, unit = TARGET_LABELS.get(target, (target, ""))
+        status = row.get("status") or "no data"
+        cards.append(
+            f"<div class='card'><div class='label'>{html.escape(name)} · 7-day MAE</div>"
+            f"<div class='value'>{html.escape(row.get('mae_7d') or '–')} "
+            f"<span class='note'>{unit}</span></div>"
+            f"<div class='note'>backtest {html.escape(row.get('backtest_mae') or '–')} · ratio "
+            f"{html.escape(row.get('ratio') or '–')} · {html.escape(row.get('date', ''))}</div>"
+            f"<div style='margin-top:8px'>{_pill(status, PERF_STYLE.get(status, 'warn'))}</div>"
+            "</div>"
+        )
+    return "".join(cards)
+
+
 def _write_index(site: Path, folder: Path) -> None:
-    rows = []
+    summaries = []
     for summary_file in sorted(folder.glob("????-??-??.json"), reverse=True):
         s = json.loads(summary_file.read_text(encoding="utf-8"))
-        flag = "retrain suggested" if s.get("retrain_suggested") else "ok"
-        day, share = summary_file.stem, s.get("drift_share", 0)
+        summaries.append((summary_file.stem, s))
+    rows = []
+    for day, s in summaries:
         rows.append(f"<tr><td><a href='{DRIFT_DIR}/{day}.html'>{day}</a></td>"
-                    f"<td>{share:.0%}</td><td>{s.get('n_drifted')}/{s.get('n_columns')}</td>"
-                    f"<td>{flag}</td></tr>")  # fmt: skip
+                    f"<td>{s.get('drift_share', 0):.0%}</td>"
+                    f"<td>{s.get('n_drifted')} / {s.get('n_columns')}</td>"
+                    f"<td>{len(s.get('empty_columns') or [])}</td>"
+                    f"<td>{_drift_pill(s)}</td></tr>")  # fmt: skip
+    cards = ""
+    if summaries:
+        day, s = summaries[0]
+        threshold = s.get("threshold")
+        limit = f"retraining suggested at ≥ {threshold:.0%}" if threshold is not None else ""
+        cards = (
+            f"<div class='card'><div class='label'>Data drift · latest check</div>"
+            f"<div class='value'>{s.get('drift_share', 0):.0%}</div>"
+            f"<div class='note'>{html.escape(limit)}</div>"
+            f"<div style='margin-top:8px'>{_drift_pill(s)}</div></div>"
+            f"<div class='card'><div class='label'>Drifted features</div>"
+            f"<div class='value'>{s.get('n_drifted')} / {s.get('n_columns')}</div>"
+            f"<div class='note'>checked {day} · "
+            f"{len(s.get('empty_columns') or [])} with no live values</div></div>"
+        )
+    cards += _performance_cards(site)
     page = (
-        "<!doctype html><html><head><meta charset='utf-8'><title>GridSense drift reports</title>"
-        "<style>body{font-family:sans-serif;margin:2rem}td,th{padding:.3rem 1rem;"
-        "text-align:left}</style></head><body><h1>GridSense data drift reports</h1>"
-        f"<p><a href='{DRIFT_DIR}/latest.html'>Latest report</a> · "
-        f"<a href='{DRIFT_DIR}/latest.json'>latest summary (JSON)</a> · "
-        "<a href='daily_summary.csv'>daily performance summary (CSV)</a> · "
-        "<a href='usage.csv'>monthly free-tier usage (CSV)</a></p>"
-        "<table><tr><th>Day</th><th>Drift share</th><th>Drifted columns</th><th>Status</th></tr>"
-        + "".join(rows)
-        + "</table><p>Reference: the champion's training window. Current: the last 7 "
-        "forecast days. Data: energy-charts.info, SMARD.de, Open-Meteo.</p></body></html>"
+        "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+        "<title>GridSense · Model monitoring</title>"
+        "<meta name='description' content='Live data drift and forecast performance of the "
+        "GridSense day-ahead electricity price model.'>"
+        f"<style>{PAGE_CSS}</style></head><body><div class='wrap'>"
+        "<header><div><h1>GridSense · Model monitoring</h1>"
+        "<p class='sub'>Live data drift and forecast performance of the German day-ahead "
+        "price and renewable-share models. Updated every evening by GitHub Actions.</p></div>"
+        f"<nav class='nav'><a href='{DASHBOARD_URL}'>Dashboard</a>"
+        f"<a href='{REPO_URL}'>GitHub</a></nav></header>"
+        f"<section class='grid'>{cards}</section>"
+        "<h2>Reports and data</h2><div class='buttons'>"
+        f"<a class='primary' href='{DRIFT_DIR}/latest.html'>Open latest drift report</a>"
+        "<a href='daily_summary.csv'>Daily performance (CSV)</a>"
+        "<a href='usage.csv'>Monthly free-tier usage (CSV)</a>"
+        f"<a href='{DRIFT_DIR}/latest.json'>Latest drift summary (JSON)</a></div>"
+        "<h2>Drift history</h2><table><thead><tr><th>Day</th><th>Drift share</th>"
+        "<th>Drifted features</th><th>Empty live inputs</th><th>Status</th></tr></thead>"
+        "<tbody>" + "".join(rows) + "</tbody></table>"
+        "<footer><p>Drift: Evidently DataDriftPreset. Reference = the champion's training "
+        "window; current = the features of the last 7 forecast days as of each day's cutoff. "
+        "Performance: rolling 7-day MAE vs. the champion's walk-forward backtest MAE "
+        "(degraded above 1.3×, alert after 3 days).</p>"
+        "<p>Data: Bundesnetzagentur | SMARD.de (CC BY 4.0) · energy-charts.info (Fraunhofer "
+        "ISE) · Weather data by Open-Meteo.com (CC BY 4.0). Forecasts are estimates, not "
+        "trading advice.</p></footer></div></body></html>"
     )
     (site / "index.html").write_text(page, encoding="utf-8")
 
