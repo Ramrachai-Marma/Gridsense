@@ -59,8 +59,19 @@ def test_empty_live_column_counts_as_drifted() -> None:
     out = compute_drift(frame(3000), frame(672, wind_fc_mw=np.nan), threshold=0.5)
     s = out.summary
     assert s["empty_columns"] == ["wind_fc_mw"] and "wind_fc_mw" in s["drifted_columns"]
+    assert s["unused_columns"] == []
     assert "wind_fc_mw" not in s["columns"]  # not given to Evidently
     assert s["n_drifted"] >= 1 and s["drift_share"] == pytest.approx(s["n_drifted"] / 4, abs=1e-3)
+
+
+def test_column_empty_in_training_is_unused_not_drift() -> None:
+    """Provider wind/solar forecasts never reached the model (published after the cutoff)."""
+    ref = frame(3000, wind_fc_mw=np.nan)
+    cur = frame(672, wind_fc_mw=np.nan)
+    s = compute_drift(ref, cur, threshold=0.5).summary
+    assert s["unused_columns"] == ["wind_fc_mw"] and s["empty_columns"] == []
+    assert "wind_fc_mw" not in s["drifted_columns"] and s["n_columns"] == 3
+    assert s["drift_share"] < 0.5 and s["retrain_suggested"] is False
 
 
 def test_nothing_testable_still_writes_a_page(tmp_path: Path) -> None:

@@ -143,6 +143,7 @@ def test_model_page_drift_section() -> None:
     assert values["Drifted features"] == "21 / 31" and values["Drift share"] == "68%"
     assert "retraining is suggested" in at.warning[0].value
     assert "`load_fc_mw`" in at.error[0].value
+    assert any("never used" in c.value and "`wind_fc_mw`" in c.value for c in at.caption)
     assert any("Open the latest drift report" in m.value and "latest.html" in m.value
                for m in at.markdown)  # fmt: skip
 

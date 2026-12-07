@@ -142,6 +142,9 @@ class DriftStatus(BaseModel):
     n_columns: int
     drifted_columns: list[str] = Field(default_factory=list)
     empty_columns: list[str] = Field(default_factory=list, description="no live values at all")
+    unused_columns: list[str] = Field(
+        default_factory=list, description="empty in the training data too: not counted"
+    )
     report_url: str | None = Field(default=None, description="latest Evidently HTML report")
 
 

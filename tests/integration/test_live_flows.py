@@ -30,7 +30,10 @@ from gridsense.timeutils import forecast_cutoff, local_tz
 
 TODAY = date(2026, 12, 1)  # Tuesday, winter (UTC+1)
 TOMORROW = TODAY + timedelta(days=1)
-TABLES = "predictions, prices, renewable_share, generation_actual, evaluation_daily, pipeline_runs"
+TABLES = (
+    "predictions, prices, renewable_share, generation_actual, evaluation_daily, "
+    "pipeline_runs, generation_forecast, weather_forecast"
+)
 
 
 def at(hh: int, mm: int = 0, day: date = TODAY, **kw: Any) -> RunContext:
@@ -85,13 +88,69 @@ def test_pipeline_run_statuses(engine: Engine) -> None:
 # ------------------------------------------------------------------------------ forecasts
 
 
+def store_tomorrow(engine: Engine, issued: datetime, load: bool, weather: bool = True) -> int:
+    """Rows a snapshot fetched at ``issued`` stores for TOMORROW (load and/or weather)."""
+    slots = list(day_index(TOMORROW).to_pydatetime())
+    with engine.begin() as conn:
+        if load:
+            conn.execute(text(
+                "INSERT INTO generation_forecast (issue_time_utc, ts_utc, production_type, mw, "
+                "source) VALUES (:i, :t, 'load', 50000, 'test')"),
+                [{"i": issued, "t": t} for t in slots])  # fmt: skip
+        if weather:
+            conn.execute(text(
+                "INSERT INTO weather_forecast (issue_time_utc, ts_utc, location, variable, value) "
+                "VALUES (:i, :t, 'berlin', 'temperature_2m', 5)"),
+                [{"i": issued, "t": t} for t in slots])  # fmt: skip
+    return len(slots)
+
+
+def fake_snapshots(load_published: bool) -> Any:
+    """Snapshot steps without network: weather always, tomorrow's load only once published."""
+
+    def steps(engine: Engine, day: date) -> dict[str, Any]:
+        now = datetime.now(UTC)
+        return {
+            "weather": lambda: store_tomorrow(engine, now, load=False),
+            "provider": lambda: store_tomorrow(engine, now, load_published, weather=False),
+        }
+
+    return steps
+
+
 def test_ingest_forecasts_guard(engine: Engine) -> None:
-    out = ingest_forecasts.fn(at(19), engine)
+    out = ingest_forecasts.fn(at(19), engine, fake_snapshots(True))
     assert out["status"] == "skipped" and "07:00-10:00" in out["reason"]
-    with pipeline_run(engine, "ingest_forecasts") as details:  # an earlier successful run
-        details["today"] = TODAY.isoformat()
-    out = ingest_forecasts.fn(at(9, 15), engine)
+    out = ingest_forecasts.fn(at(8, 15), engine, fake_snapshots(True))
+    assert out.get("status") is None and out["complete"] is True
+    out = ingest_forecasts.fn(at(9, 15), engine, fake_snapshots(True))
     assert out["status"] == "skipped" and "already stored" in out["reason"]
+
+
+def test_ingest_forecasts_refetches_until_tomorrow_is_complete(engine: Engine) -> None:
+    """07:15: tomorrow's load is not published yet -> the 08:15 run fetches again."""
+    early = ingest_forecasts.fn(at(7, 15), engine, fake_snapshots(load_published=False))
+    n = len(day_index(TOMORROW))
+    assert early.get("status") is None  # the snapshot itself succeeded
+    assert early["complete"] is False and early["tomorrow_load_slots"] == 0
+    assert early["tomorrow_weather_slots"] == n == early["expected_slots"]
+
+    later = ingest_forecasts.fn(at(8, 15), engine, fake_snapshots(load_published=True))
+    assert later.get("status") is None and "tomorrow incomplete: load 0" in later["refetch"]
+    assert later["complete"] is True and later["tomorrow_load_slots"] == n
+
+    last = ingest_forecasts.fn(at(9, 15), engine, fake_snapshots(load_published=True))
+    assert last["status"] == "skipped" and "already stored" in last["reason"]
+
+
+def test_snapshot_from_yesterday_does_not_count(engine: Engine) -> None:
+    """Only forecasts fetched today count; an old issue for tomorrow is not a fresh snapshot."""
+    yesterday = datetime(2026, 11, 30, 8, tzinfo=UTC)
+    store_tomorrow(engine, yesterday, load=True)
+    with pipeline_run(engine, "ingest_forecasts") as details:
+        details["today"] = TODAY.isoformat()
+    out = ingest_forecasts.fn(at(9, 15), engine, fake_snapshots(True))
+    assert "refetch" in out and out["complete"] is True
 
 
 class Constant:

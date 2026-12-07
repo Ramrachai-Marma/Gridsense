@@ -104,7 +104,8 @@ def monitor(
         else:
             details["drift"] = {k: found.get(k) for k in (
                 "drift_share", "n_drifted", "n_columns", "threshold", "retrain_suggested",
-                "drifted_columns", "empty_columns", "current_days", "latest_url")}  # fmt: skip
+                "drifted_columns", "empty_columns", "unused_columns", "current_days",
+                "latest_url")}  # fmt: skip
             details["report_url"] = found.get("report_url")
         log.info("monitor: %s", details)
         if "drift_error" in details:

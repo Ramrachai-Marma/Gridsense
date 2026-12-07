@@ -4,9 +4,12 @@
 * Current: the features of the last 7 forecast days, rebuilt as of each day's cutoff, i.e.
   exactly what the model saw.
 * Columns: every numeric feature of the feature table (Section 10). A column that is empty
-  in the current (or reference) window cannot be tested; it counts as drifted and is listed
-  under ``empty_columns``, because a missing input is the worst kind of drift.
-* ``drift_share`` = drifted / all columns; ``retrain_suggested`` if it reaches
+  in the reference window never reached the model (e.g. provider wind/solar forecasts are
+  published after the cutoff); it is listed under ``unused_columns`` and left out of the share
+  (decision #65). A column the model was trained with but that is empty in the current window
+  cannot be tested; it counts as drifted and is listed under ``empty_columns``, because a
+  missing input is the worst kind of drift.
+* ``drift_share`` = drifted / used columns; ``retrain_suggested`` if it reaches
   ``monitoring.drift_share_threshold`` (read by the retrain decision, Step 8.3).
 
 The HTML report and a JSON summary go to a static site folder that the monitor workflow
@@ -72,8 +75,10 @@ def compute_drift(
 ) -> DriftResult:
     """Evidently data drift of ``current`` against ``reference``."""
     threshold = settings.monitoring.drift_share_threshold if threshold is None else threshold
-    columns = columns or feature_columns(reference)
-    empty = [c for c in columns if current[c].isna().all() or reference[c].isna().all()]
+    candidates = columns or feature_columns(reference)
+    unused = [c for c in candidates if reference[c].isna().all()]
+    columns = [c for c in candidates if c not in unused]
+    empty = [c for c in columns if current[c].isna().all()]
     usable = [c for c in columns if c not in empty]
     scores: dict[str, dict[str, Any]] = {}
     drifted_usable = 0
@@ -106,6 +111,7 @@ def compute_drift(
         "retrain_suggested": share >= threshold,
         "drifted_columns": drifted,
         "empty_columns": empty,
+        "unused_columns": unused,
         "columns": scores,
         "reference_rows": len(reference),
         "current_rows": len(current),
@@ -202,7 +208,7 @@ def write_site(site: Path, day: date, result: DriftResult, keep: int = ARCHIVE_D
 
 
 def _no_report_html(summary: dict[str, Any]) -> str:
-    cols = ", ".join(summary.get("empty_columns", []))
+    cols = ", ".join(summary.get("empty_columns", []) + summary.get("unused_columns", []))
     return (f"<html><body><h1>GridSense drift</h1><p>No column could be tested; empty "
             f"columns: {html.escape(cols)}</p></body></html>")  # fmt: skip
 
@@ -248,7 +254,8 @@ def run_drift(engine: Engine, today: date, site: Path) -> dict[str, Any]:
         **report_urls(today),
     })  # fmt: skip
     write_site(site, today, result)
-    log.info("drift %s: share %.2f (%d/%d), empty %s", today, result.summary["drift_share"],
-             result.summary["n_drifted"], result.summary["n_columns"],
-             result.summary["empty_columns"])  # fmt: skip
+    log.info("drift %s: share %.2f (%d/%d), empty %s, unused %s", today,
+             result.summary["drift_share"], result.summary["n_drifted"],
+             result.summary["n_columns"], result.summary["empty_columns"],
+             result.summary["unused_columns"])  # fmt: skip
     return result.summary

@@ -12,7 +12,7 @@ NOT EVALUATED / WORSE THAN BASELINE) and every job of the last 24 h that did not
 
 | Date | Workflow | Status | Problem | Fix |
 |---|---|---|---|---|
-| 2026-12-07 | | | | |
+| 2026-12-07 | ingest_forecasts / monitor (drift) | diagnosed | Drift share 0.71 explained: 5 provider columns are empty in training too (never used), and `load_fc_mw` was 0 % live vs 100 % in training, because the 07:15 snapshot runs before tomorrow's load forecast is published and the later runs skipped | Snapshot re-fetches until tomorrow has load + weather and records its coverage; drift leaves never-used columns out (#65); cron-job.org trigger added at 09:45 |
 | 2026-12-08 | | | | |
 | 2026-12-09 | | | | |
 | 2026-12-10 | | | | |

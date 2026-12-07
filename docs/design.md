@@ -144,13 +144,23 @@ data using Evidently's `DataDriftPreset`. Reference: the feature table of the pr
 training window (MLflow params `final_train_first_day/last_day`, 2022-01-08 to 2026-11-29 =
 171,552 rows, built in ~3.5 min from Neon). Current: the last 7 delivery days with a stored
 forecast, rebuilt as of each day's cutoff (what the model saw). Columns: every numeric feature
-(31). A column with no live values cannot be tested; it counts as drifted and is listed as
-`empty_columns`. `drift_share` = drifted / all; `retrain_suggested` at
+(31). A column that is empty in the reference too never reached the model (provider wind/solar
+forecasts appear after the cutoff) and is listed as `unused_columns`, not counted. A column the
+model was trained with but has no live values cannot be tested; it counts as drifted and is
+listed as `empty_columns` (#65). `drift_share` = drifted / used columns; `retrain_suggested` at
 `monitoring.drift_share_threshold` (0.5). The monitor job writes `site/drift/<day>.html|json`,
 `latest.html|json` and `index.html` (last 30 days kept) and publishes `site/` as a single
 commit on the `gh-pages` branch: https://ramrachai-marma.github.io/Gridsense/ . The summary
 goes to `pipeline_runs` (`drift`, `report_url`); `GET /api/v1/model` returns it as `drift`, and
 the dashboard "Model & data" page shows the share, empty inputs and the report link.
+
+### Morning snapshot completeness (#65)
+`ingest_forecasts` is triggered at 07:15, 08:15, 09:15 and 09:45 Berlin (cron-job.org). A run
+skips only if today's snapshot succeeded and tomorrow is complete: every slot of tomorrow has a
+load forecast and a weather forecast fetched today. Otherwise it fetches again, so tomorrow's
+load forecast, published some time after 07:15, still arrives before the 10:00 cutoff. Each run
+records `tomorrow_load_slots`, `tomorrow_weather_slots`, `expected_slots` and `complete` in
+`pipeline_runs`.
 
 ### Release flow (Step 7.6)
 1. Push to `main` -> workflow `ci` (ruff, mypy, tests, Docker stack) must be green.

@@ -492,6 +492,9 @@ def drift_section(drift: dict[str, Any] | None, link: str | None) -> None:
     if drift.get("empty_columns"):
         st.error("No live values at all for: "
                  + ", ".join(f"`{c}`" for c in drift["empty_columns"]))  # fmt: skip
+    if drift.get("unused_columns"):
+        st.caption("Not counted (empty in the training data too, the model never used them): "
+                   + ", ".join(f"`{c}`" for c in drift["unused_columns"]))  # fmt: skip
     url = drift.get("report_url") or link
     if url:
         st.markdown(f"**[Open the latest drift report]({url})** (Evidently · reference: the "

@@ -389,7 +389,7 @@ def test_model_info(client: TestClient) -> None:
 DRIFT = {"checked_at": datetime(2026, 12, 7, 16, 30, tzinfo=UTC), "drift_share": 0.68,
          "threshold": 0.5, "retrain_suggested": True, "n_drifted": 21, "n_columns": 31,
          "drifted_columns": ["load_fc_mw", "temp_fc"], "empty_columns": ["load_fc_mw"],
-         "report_url": "https://ramrachai-marma.github.io/Gridsense/drift/latest.html",
+         "unused_columns": ["wind_fc_mw"], "report_url": "https://ramrachai-marma.github.io/Gridsense/drift/latest.html",
          "current_days": ["2026-12-02"]}  # fmt: skip
 
 
@@ -399,7 +399,7 @@ def test_model_info_and_health_link_the_latest_drift_report(
     store.drift = DRIFT
     drift = client.get("/api/v1/model").json()["drift"]
     assert drift["drift_share"] == 0.68 and drift["retrain_suggested"] is True
-    assert drift["empty_columns"] == ["load_fc_mw"]
+    assert drift["empty_columns"] == ["load_fc_mw"] and drift["unused_columns"] == ["wind_fc_mw"]
     assert drift["report_url"].endswith("/drift/latest.html")
     assert drift["checked_at"] == "2026-12-07T16:30:00Z"
     health = client.get("/api/v1/health").json()
