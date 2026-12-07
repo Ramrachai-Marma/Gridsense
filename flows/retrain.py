@@ -9,7 +9,11 @@ window and promotes or rejects it. The data/model tests run first in the workflo
 result arrives as ``GRIDSENSE_TESTS_PASSED`` (missing = not run = the gate rejects).
 Afterwards the new data snapshots are pushed to the DVC remote (DagsHub).
 
-Run by hand:   uv run python -m flows.retrain --manual [--force] [--targets price]
+Step 8.3: the monitor job starts this workflow when the error or drift rule fires (input
+``reason``, stored in ``details["reason"]``); at the end an alert (``ALERT_WEBHOOK_URL``) reports
+the promotion decision of every target.
+
+Run by hand:   uv run python -m flows.retrain --manual [--force] [--targets price] [--reason ...]
 """
 
 from __future__ import annotations
@@ -27,6 +31,7 @@ from sqlalchemy import Engine
 from flows.schedule import RunContext, run_context, skip_reason, skipped, succeeded_before
 from gridsense.config import PROJECT_ROOT, settings
 from gridsense.db import get_engine, pipeline_run
+from gridsense.monitoring.actions import send_alert
 
 log = logging.getLogger(__name__)
 
@@ -59,6 +64,20 @@ def gate(name: str, version: str, tests_passed: bool) -> dict[str, Any]:
     return decide(name, version, tests_passed)
 
 
+def decision_lines(details: dict[str, Any], targets: tuple[str, ...]) -> list[str]:
+    """One line per target: promotion decision, reason and the gate metrics."""
+    lines = []
+    for name in targets:
+        result = details.get(name) or {}
+        g = result.get("gate")
+        if g is None:
+            lines.append(f"{name}: v{result.get('version')} registered as {result.get('alias')}")
+            continue
+        lines.append(f"{name}: v{g.get('challenger')} vs champion v{g.get('champion')}: "
+                     f"{str(g.get('decision', '')).upper()} - {g.get('reason')}")  # fmt: skip
+    return lines
+
+
 def dvc_push() -> str:
     """Push the snapshots to the DVC remote with the MLflow (DagsHub) credentials."""
     user = os.environ.get("MLFLOW_TRACKING_USERNAME")
@@ -80,6 +99,7 @@ def retrain(
     ctx: RunContext | None = None,
     engine: Engine | None = None,
     targets: tuple[str, ...] = TARGETS,
+    reason: str | None = None,
 ) -> dict[str, Any]:
     """Weekly challenger training for ``targets``."""
     ctx = ctx or RunContext(now=datetime.now(UTC), manual=True)
@@ -88,11 +108,13 @@ def retrain(
     with pipeline_run(engine, "retrain") as details:
         details["week"] = week
         details["targets"] = list(targets)
-        reason = skip_reason("retrain", ctx)
-        if reason is None and not ctx.force and succeeded_before(engine, "retrain", "week", week):
-            reason = f"already retrained in {week}"
         if reason:
-            return skipped(details, reason)
+            details["reason"] = reason
+        skip = skip_reason("retrain", ctx)
+        if skip is None and not ctx.force and succeeded_before(engine, "retrain", "week", week):
+            skip = f"already retrained in {week}"
+        if skip:
+            return skipped(details, skip)
         tests_passed = os.environ.get("GRIDSENSE_TESTS_PASSED", "").lower() == "true"
         details["tests_passed"] = tests_passed
         for name in targets:
@@ -101,6 +123,9 @@ def retrain(
                 details[name]["gate"] = gate(name, details[name]["version"], tests_passed)
             log.info("%s: %s", name, details[name])
         details["dvc_push"] = dvc_push()
+        title = f"retrain {week} " + ("(triggered by monitor)" if reason else "(weekly)")
+        lines = decision_lines(details, targets) + ([f"trigger: {reason}"] if reason else [])
+        details["alert_sent"] = send_alert(title, lines)
         return dict(details)
 
 
@@ -109,5 +134,7 @@ if __name__ == "__main__":
 
     extra = argparse.ArgumentParser(add_help=False)
     extra.add_argument("--targets", nargs="+", choices=TARGETS, default=list(TARGETS))
+    extra.add_argument("--reason", default="")
     known, rest = extra.parse_known_args()
-    retrain(run_context(__doc__.splitlines()[0], rest), targets=tuple(known.targets))
+    retrain(run_context(__doc__.splitlines()[0], rest), targets=tuple(known.targets),
+            reason=known.reason or None)  # fmt: skip

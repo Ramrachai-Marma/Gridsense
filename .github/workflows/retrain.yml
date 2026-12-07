@@ -18,6 +18,10 @@ on:
         description: Keep the time window (set by the external on-time trigger, decision 61)
         type: boolean
         default: false
+      reason:
+        description: Why this retrain was started (set by the monitor job, Step 8.3)
+        type: string
+        default: ""
 
 concurrency:
   group: retrain
@@ -37,6 +41,7 @@ jobs:
       MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
       GRIDSENSE_ENV: prod
       PREFECT_SERVER_ANALYTICS_ENABLED: "false"
+      ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/setup
@@ -56,9 +61,10 @@ jobs:
       - name: Run retrain
         env:
           GRIDSENSE_TESTS_PASSED: ${{ steps.tests.outcome == 'success' }}
+          REASON: ${{ inputs.reason }}
         run: |
           set -o pipefail
-          uv run --no-sync python -m flows.retrain ${{ inputs.force && '--force' || '' }} ${{ inputs.scheduled && '--scheduled' || '' }} 2>&1 | tee job.log
+          uv run --no-sync python -m flows.retrain ${{ inputs.force && '--force' || '' }} ${{ inputs.scheduled && '--scheduled' || '' }} --reason "$REASON" 2>&1 | tee job.log
 
       - name: Report the error as an annotation
         if: failure()

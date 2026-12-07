@@ -154,6 +154,23 @@ commit on the `gh-pages` branch: https://ramrachai-marma.github.io/Gridsense/ . 
 goes to `pipeline_runs` (`drift`, `report_url`); `GET /api/v1/model` returns it as `drift`, and
 the dashboard "Model & data" page shows the share, empty inputs and the report link.
 
+### Alerts and triggered retraining (Step 8.3, #66)
+- **Failure alerts:** workflow `alerts` runs on `workflow_run` of every GridSense workflow; if
+  one ends with `failure` it posts the workflow, the failed job / step, trigger, commit and run
+  link to `ALERT_WEBHOOK_URL` (Discord or Slack incoming webhook, optional secret).
+- **Rule alerts:** the monitor job checks the error rule (7-day MAE > 1.3 x backtest MAE for 3
+  days in a row) and the drift rule (drift share >= 0.5). If one fires it posts the values
+  and what it did about it.
+- **Retrain trigger:** if a rule fires and no retrain succeeded or was started in the last
+  `monitoring.retrain_cooldown_days` (7), the monitor starts `retrain.yml` through the GitHub
+  API with its own `GITHUB_TOKEN` (`actions: write`, `force` + `reason`). The decision
+  (`none` / `cooldown` / `trigger`) is stored in the monitor's `pipeline_runs.details.retrain`.
+- **Promotion:** the retrain workflow runs the data/model tests and the promotion gate (7.3)
+  as for the weekly retrain; the decision is logged in MLflow, in `pipeline_runs` and in a
+  final alert ("PROMOTED / REJECTED - reason").
+- **Demonstration:** the monitor's manual inputs `alert_ratio` and `drift_threshold` override
+  the thresholds for that one run only; the config is never changed.
+
 ### Morning snapshot completeness (#65)
 `ingest_forecasts` is triggered at 07:15, 08:15, 09:15 and 09:45 Berlin (cron-job.org). A run
 skips only if today's snapshot succeeded and tomorrow is complete: every slot of tomorrow has a

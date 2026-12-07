@@ -1,0 +1,45 @@
+# Failure alerts (Step 8.3, decision #66): when any GridSense workflow ends with "failure", post
+# the workflow name, the failed job and step, the commit and a link to the run to
+# ALERT_WEBHOOK_URL (Discord or Slack incoming webhook). No secret = the alert is only logged.
+# Rule alerts (error / drift) are sent by the monitor job itself.
+name: alerts
+
+on:
+  workflow_run:
+    workflows: [ci, deploy, ingest_forecasts, forecast_daily, ingest_prices, evaluate_daily, monitor, retrain, rollback]
+    types: [completed]
+
+permissions:
+  actions: read
+
+jobs:
+  notify:
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      NAME: ${{ github.event.workflow_run.name }}
+      EVENT: ${{ github.event.workflow_run.event }}
+      RUN_URL: ${{ github.event.workflow_run.html_url }}
+      JOBS_URL: ${{ github.event.workflow_run.jobs_url }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
+      BRANCH: ${{ github.event.workflow_run.head_branch }}
+      TITLE: ${{ github.event.workflow_run.display_title }}
+    steps:
+      - name: Post the failure
+        run: |
+          failed=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$JOBS_URL" \
+            | jq -r '[.jobs[] | select(.conclusion == "failure") | .name + " / " + ((.steps // [] | map(select(.conclusion == "failure")) | .[0].name) // "?")] | join(", ")' \
+            || echo "unknown")
+          msg=$(printf '**GridSense: workflow failed: %s**\n- reason: job / step failed: %s\n- trigger: %s on %s, commit %s (%s)\n%s' \
+            "$NAME" "${failed:-unknown}" "$EVENT" "$BRANCH" "${SHA:0:7}" "$TITLE" "$RUN_URL")
+          echo "$msg"
+          if [ -z "$ALERT_WEBHOOK_URL" ]; then
+            echo "::notice title=alert not sent::ALERT_WEBHOOK_URL is not set"
+            exit 0
+          fi
+          jq -n --arg m "$msg" '{content: $m[0:1900], text: $m}' \
+            | curl -fsS -X POST -H "Content-Type: application/json" --data @- "$ALERT_WEBHOOK_URL" \
+            || echo "::warning title=alert not delivered::the webhook did not accept the message"

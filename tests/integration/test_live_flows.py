@@ -364,8 +364,18 @@ def test_monitor_records_ratio_once_a_day(
                 "report_url": "https://x/drift/2026-12-01.html",
                 "latest_url": "https://x/drift/latest.html"}  # fmt: skip
 
-    assert monitor.fn(at(12), engine, csv, site, fake_drift)["status"] == "skipped"
-    out = monitor.fn(at(17, 10), engine, csv, site, fake_drift)
+    started: list[dict[str, str]] = []
+    alerts: list[tuple[str, list[str]]] = []
+
+    def run(ctx: RunContext, **kw: Any) -> dict[str, Any]:
+        def notify(title: str, lines: list[str]) -> bool:
+            alerts.append((title, lines))
+            return True
+
+        return monitor.fn(ctx, engine, csv, site, fake_drift, started.append, notify, **kw)
+
+    assert run(at(12))["status"] == "skipped"
+    out = run(at(17, 10))
     assert out["price"] == {"day": TODAY.isoformat(), "days": 3, "mae_7d": 3.0,
                             "baseline_mae_7d": 5.0, "backtest_mae": 2.0, "ratio": 1.5,
                             "state": "alert", "streak": 3, "alert": True}  # fmt: skip
@@ -376,15 +386,57 @@ def test_monitor_records_ratio_once_a_day(
     assert lines[-1] == f"{TODAY},price,v,3.000,5.000,0.750,3.000,2.000,1.500,alert"
     assert out["drift"]["drift_share"] == 0.6 and out["drift"]["retrain_suggested"] is True
     assert out["report_url"] == "https://x/drift/2026-12-01.html" and calls == [TODAY]
-    assert monitor.fn(at(18, 10), engine, csv, site, fake_drift)["status"] == "skipped"
-    forced = monitor.fn(at(18, 20, force=True), engine, csv, site, fake_drift)
+
+    # Step 8.3: both rules fired -> retrain workflow started once, alert with the values
+    assert out["retrain"]["action"] == "trigger" and out["retrain"]["dispatched"] is True
+    assert len(started) == 1 and started[0]["force"] == "true"
+    assert "price: 7-day MAE 3.0 EUR/MWh = 1.50x backtest MAE 2.0" in started[0]["reason"]
+    assert "data drift: 60% of features drifted (3/5, threshold 50%)" in started[0]["reason"]
+    title, lines = alerts[0]
+    assert "monitor rule fired" in title and out["alert_sent"] is True
+    assert "retrain workflow started" in lines and any("drift report" in x for x in lines)
+
+    assert run(at(18, 10))["status"] == "skipped"
+    forced = run(at(18, 20, force=True))
     assert forced["summary_changed"] is False  # same data: CSV unchanged, nothing to commit
+    assert forced["retrain"]["action"] == "cooldown" and len(started) == 1  # no second retrain
+    assert alerts[1][1][-2].startswith("no retrain: cooldown until")
+
+    # demonstration overrides: stricter thresholds for one run -> no rule fires
+    calm = run(at(18, 30, force=True), alert_ratio=2.0, drift_threshold=0.7)
+    assert calm["price"]["state"] == "ok" and calm["drift"]["retrain_suggested"] is False
+    assert calm["retrain"] == {"action": "none"} and len(alerts) == 2
+    assert calm["overrides"] == {"alert_ratio": 2.0, "drift_threshold": 0.7}
+
+
+def test_monitor_records_a_failed_dispatch(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr("flows.monitor.champion_backtest_mae", lambda target: 2.0)
+
+    def drifted(eng: Engine, today: date, folder: Path) -> dict[str, Any]:
+        return {"drift_share": 0.9, "n_drifted": 9, "n_columns": 10, "threshold": 0.5,
+                "retrain_suggested": True}  # fmt: skip
+
+    def no_token(inputs: dict[str, str]) -> None:
+        raise RuntimeError("GITHUB_TOKEN / GITHUB_REPOSITORY missing")
+
+    alerts: list[list[str]] = []
+    out = monitor.fn(at(17, 10), engine, tmp_path / "s.csv", tmp_path / "site", drifted,
+                     no_token, lambda t, lines: alerts.append(lines) or False)  # fmt: skip
+    assert out["retrain"]["dispatched"] is False and "GITHUB_TOKEN" in out["retrain"]["error"]
+    assert any("retrain NOT started" in x for x in alerts[0]) and out["alert_sent"] is False
+    # a failed dispatch does not start the cooldown: the next run tries again
+    again = monitor.fn(at(18, 10, force=True), engine, tmp_path / "s.csv", tmp_path / "site",
+                       drifted, no_token, lambda t, lines: True)  # fmt: skip
+    assert again["retrain"]["action"] == "trigger"
 
 
 def test_monitor_failed_drift_keeps_performance_and_fails(
     engine: Engine, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setattr("flows.monitor.champion_backtest_mae", lambda target: 2.0)
+    monkeypatch.setattr("flows.monitor.send_alert", lambda *a, **k: False)
     with engine.begin() as conn:
         conn.execute(text("INSERT INTO evaluation_daily (delivery_date, target, model_version, "
                           "mae, baseline_mae, n_slots) VALUES (:d, 'price', 'v', 1.0, 5.0, 96)"),
@@ -418,3 +470,25 @@ def test_retrain_guard_and_weekly_idempotency(
     assert trained == ["price", "ren_share"]
     assert retrain.fn(at(4, day=sunday), engine)["status"] == "skipped"  # same week
     assert trained == ["price", "ren_share"]
+
+
+def test_triggered_retrain_reports_the_promotion_decision(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Started by the monitor (manual dispatch + force): gate result goes into the alert."""
+    monkeypatch.setattr("flows.retrain.train_target",
+                        lambda eng, name: {"version": "8", "alias": "challenger"})  # fmt: skip
+    monkeypatch.setattr("flows.retrain.gate", lambda name, version, ok: {
+        "decision": "rejected", "reason": "MAE not better", "champion": "7",
+        "challenger": version})  # fmt: skip
+    monkeypatch.setattr("flows.retrain.dvc_push", lambda: "pushed")
+    sent: list[tuple[str, list[str]]] = []
+    monkeypatch.setattr("flows.retrain.send_alert",
+                        lambda title, lines: sent.append((title, lines)) or True)  # fmt: skip
+    out = retrain.fn(at(19, manual=True, force=True), engine, ("price",),
+                     reason="data drift: 60% of features drifted")  # fmt: skip
+    assert out["reason"].startswith("data drift") and out["price"]["gate"]["decision"] == "rejected"
+    title, lines = sent[0]
+    assert title == "retrain 2026-W49 (triggered by monitor)" and out["alert_sent"] is True
+    assert lines[0] == "price: v8 vs champion v7: REJECTED - MAE not better"
+    assert lines[-1] == "trigger: data drift: 60% of features drifted"
