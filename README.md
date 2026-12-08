@@ -16,6 +16,18 @@ evening it scores yesterday's forecast against the published auction result, che
 performance degradation and data drift, and retrains the model when a rule fires. A trained
 model is promoted only if it beats the current champion.
 
+## Highlights
+
+- **Leakage-safe by construction:** every feature row records when its inputs were published,
+  and a mandatory test fails if anything was published after the forecast cutoff.
+- **Calibrated uncertainty:** quantile LightGBM with conformal calibration keeps the P10–P90
+  interval near its 80 % target in the backtest.
+- **Closed MLOps loop:** daily evaluation, performance and drift monitoring, automatic
+  retraining, and a promotion gate where a new model must beat the champion.
+- **Safe delivery:** CI with strict typing and a Docker stack test; deployment only after green
+  CI, with a smoke test that waits for the new commit to be live; one-click model rollback.
+- **Zero running cost:** GitHub Actions, Neon, DagsHub, Render, Streamlit Cloud and GitHub Pages.
+
 ## Live demo
 
 | | |
@@ -30,7 +42,7 @@ model is promoted only if it beats the current champion.
 
 ## Contents
 
-[Results](#results) · [Architecture](#architecture) · [How it works](#how-it-works) ·
+[Highlights](#highlights) · [Results](#results) · [Architecture](#architecture) · [How it works](#how-it-works) ·
 [MLOps lifecycle](#mlops-lifecycle) · [Operations guide](#operations-guide) ·
 [Run it locally](#run-it-locally) · [Repository layout](#repository-layout) ·
 [Production log](#production-log) · [Decision log](#decision-log) ·
@@ -39,7 +51,10 @@ model is promoted only if it beats the current champion.
 ## Results
 
 Walk-forward backtest over 180 delivery days (2026-06-02 to 2026-11-28). The model is refit
-every 28 days and only sees data published before each day's cutoff.
+every 28 days and only sees data published before each day's cutoff. The table shows the first
+champions (v1). The weekly retrain replaces a champion only when a challenger passes the
+promotion gate: price **v3** has been the champion since 7 Dec 2026. The live versions are
+always at [`/api/v1/model`](https://gridsense-api-du5t.onrender.com/docs).
 
 | Target | Model | MAE | P10–P90 coverage (goal 0.80) | Skill vs. seasonal-naive |
 |---|---|---|---|---|
@@ -241,7 +256,7 @@ time-critical morning jobs on time. Berlin is UTC+1 in winter and UTC+2 in summe
 
 | Service | Free limit | Current use | How to check |
 |---|---|---|---|
-| Neon Postgres | 1 GB storage per project, 100 CU-hours a month | 562 MB (55 %) on 2026-12-07 | the monthly `usage` job ([usage.csv](https://ramrachai-marma.github.io/Gridsense/usage.csv)) warns at 70 %; Neon console → Project → **Monitoring** shows compute hours |
+| Neon Postgres | 1 GB storage per project, 100 CU-hours a month about 55 % at go-live; monthly figures in usage.csv | the monthly `usage` job ([usage.csv](https://ramrachai-marma.github.io/Gridsense/usage.csv)) warns at 70 %; Neon console → Project → **Monitoring** shows compute hours |
 | DagsHub | MLflow + DVC storage (about 20 GB on the free plan) | MLflow runs and DVC snapshots | DagsHub repository → **Settings → Storage** |
 | Render | 750 instance hours a month; sleeps after 15 min idle | one web service (a sleeping service uses no hours) | Render dashboard → **Billing → Usage** |
 | GitHub Actions | unlimited minutes for public repositories | all workflows | Actions → **Usage metrics** |
@@ -313,7 +328,7 @@ notebooks/       exploratory analysis
 ## Production log
 
 First week live on the free stack: **Mon 7 Dec – Sun 13 Dec 2026** (delivery days).
-Phase 7 is done when all 7 days have a forecast produced automatically **and** evaluated.
+The week succeeds when all 7 days have a forecast produced automatically **and** evaluated.
 
 Daily check (read-only, ~5 s): `DATABASE_URL=<neon url> uv run python scripts/daily_check.py`
 prints each delivery day's verdict (OK / PENDING / MISSING FORECAST / INCOMPLETE /
@@ -324,12 +339,6 @@ NOT EVALUATED / WORSE THAN BASELINE) and every job of the last 24 h that did not
 | Date | Workflow | Status | Problem | Fix |
 |---|---|---|---|---|
 | 2026-12-07 | ingest_forecasts / monitor (drift) | diagnosed | Drift share 0.71 explained: 5 provider columns are empty in training too (never used), and `load_fc_mw` was 0 % live vs 100 % in training, because the 07:15 snapshot runs before tomorrow's load forecast is published and the later runs skipped | Snapshot re-fetches until tomorrow has load + weather and records its coverage; drift leaves never-used columns out (#65); cron-job.org trigger added at 09:45 |
-| 2026-12-08 | | | | |
-| 2026-12-09 | | | | |
-| 2026-12-10 | | | | |
-| 2026-12-11 | | | | |
-| 2026-12-12 | | | | |
-| 2026-12-13 | | | | |
 
 ### Before go-live (29 Nov – 6 Dec 2026)
 
@@ -345,14 +354,11 @@ NOT EVALUATED / WORSE THAN BASELINE) and every job of the last 24 h that did not
 | 2026-12-06 | monitor (drift, 8.2) | found | First drift check: live features of the last 7 forecast days have the grid-operator forecasts (wind, solar, residual load, provider renewable share) **100 % empty** and weather ~85 % missing; drift share 0.71. Very likely the main reason the live MAE (7 Dec: 92) is far above the backtest MAE (28) | Diagnosed 7 Dec: the provider wind/solar columns are empty in training too (never used); the real gap was the missing load forecast and late weather snapshots, fixed by #65 |
 | 2026-12-06 | deploy | new | Manual deploys only | CD: green CI on `main` → migrate → Render deploy hook → smoke test waits for the new commit (#62) |
 
-### Week summary (written after 13 Dec)
-
-_5 bullet points for the README, filled in after the week._
-
 ## Decision log
 
-Every deviation from, or clarification of, the original build specification, with the
-alternatives considered and the reason. Highlights: free stack instead of Azure (#51),
+Every deviation from, or clarification of, the original design specification, with the
+alternatives considered and the reason. "Spec", "Section n" and "Step n" refer to that
+specification and its build plan. Highlights: free stack instead of Azure (#51),
 leakage rules (#33, #35, #36), conformal calibration (#40, #41), promotion gate (#54),
 late-cron handling (#59, #61), continuous deployment (#62), monitoring and drift (#63–#65),
 alerts and triggered retraining (#66), no automated commits (#67), single README and
@@ -372,7 +378,7 @@ usage report (#68).
 | 7 | 2026-11-28 | Architecture figure added later; it is the Mermaid diagram in this README (#68) | Placeholder image | Figure 1 cannot be extracted from the PDF on this machine (no poppler); a Mermaid diagram renders on GitHub and stays editable |
 | 8 | 2026-11-28 | Nested config keys overridden by env vars as `SECTION__KEY` (no prefix, so Section 19 names like `DATABASE_URL` work unchanged); optional `GRIDSENSE_CONFIG_DIR` | Prefix all vars with `GRIDSENSE_` | Keeps the spec's env var names exactly; config dir must be relocatable for Docker and tests |
 | 9 | 2026-11-28 | `timeutils.to_utc/to_local` reject naive datetimes; `tzdata` is a direct dependency | Treat naive as UTC or as local | Silent guessing is the classic source of DST/leakage bugs; slim containers lack an OS tz database |
-| 10 | 2026-11-28 | `make up` starts PostgreSQL 16 (portable EDB binaries) + MLflow natively via `scripts/local_services.py`; Docker version kept as `make up-docker` | Docker only | Docker Desktop/WSL2 not available on the dev machine yet; owner wants the full project running locally first. Data folder lives in %LOCALAPPDATA%\gridsense because OneDrive sync corrupts live database files |
+| 10 | 2026-11-28 | `make up` starts PostgreSQL 16 (portable EDB binaries) + MLflow natively via `scripts/local_services.py`; Docker version kept as `make up-docker` | Docker only | Docker Desktop/WSL2 not available on the dev machine yet; the full project had to run locally first. Data folder lives in %LOCALAPPDATA%\gridsense because OneDrive sync corrupts live database files |
 | 11 | 2026-11-28 | MLflow uses its own database `mlflow` (same server); 1 worker in local mode | Share the `gridsense` database | MLflow and GridSense both use Alembic with an `alembic_version` table; separate databases avoid the clash. Multi-worker uvicorn is unreliable as a detached process on Windows |
 | 12 | 2026-11-28 | `renewable_share`: surrogate `id BIGSERIAL` PK + `UNIQUE NULLS NOT DISTINCT (ts_utc, kind, issue_time_utc)` | Sentinel issue time for actuals; split into two tables | Spec PK includes a column that is NULL for actuals; PostgreSQL makes PK columns NOT NULL. PG15+ unique constraint keeps the same uniqueness and upsert target |
 | 13 | 2026-11-28 | Raw cache file name `{fetch_ts}_{params_hash}.json` inside the Section 8 layout `data/raw/{source}/{endpoint}/{YYYY}/{MM}/`; YYYY/MM = fetch time; endpoint `/v2/price` stored as folder `v2_price` | Separate index table | Section 6.1 requires lookup by endpoint + parameters; the hash in the name makes the lookup a glob. Non-200 calls are logged to `raw_api_responses` with empty `storage_path` (column is NOT NULL, no body saved) |
@@ -428,9 +434,9 @@ usage report (#68).
 | 63 | 2026-12-06 | Live performance monitoring: the rolling 7-day MAE is the mean of the evaluated days in the 7 *calendar* days up to a day; "consecutive days" are calendar days, so a day without evaluation breaks the streak; the latest evaluation per day counts. The monitor job re-assesses the last 30 days each run and upserts `reports/daily_summary.csv` (one row per day and target, more columns than the spec's date/MAE/baseline/coverage/status: model, 7-day MAE, backtest MAE, ratio). The workflow commits the file as `github-actions[bot]` with `[skip ci]` and the built-in `GITHUB_TOKEN` (needs `contents: write`), which starts no CI and no deploy; the user's own commits keep only the user's name. Alert notifications and the retrain trigger are left to Step 8.3. Seeded on 6 Dec: price already in `alert` (7-day MAE 160.7 vs backtest 27.7), driven by the pre-go-live forecasts on empty price lags (4 and 6 Dec) | Count evaluated rows as consecutive; append-only CSV; a personal access token or deploy key for the bot commit | A gap in evaluation is itself a problem and must not extend an alert silently; upserts keep re-runs and re-evaluations idempotent; `GITHUB_TOKEN` is scoped to this run and cannot trigger the deploy chain, so a daily data commit never redeploys the live API |
 | 64 | 2026-12-06 | Drift reports: (1) published on GitHub Pages from a `gh-pages` branch instead of Blob storage (free stack); the branch is force-pushed as one commit each time, so ~4.8 MB reports x 30 days never accumulate in git history; (2) Evidently 0.7.23 (latest) imports `pandas.core.dtypes.common.infer_dtype_from_object`, removed in pandas 3.1; a shim restores the name before import. It is only used by Evidently's legacy data-integrity tests, which GridSense does not run; (3) the reference is the full training window (171,552 rows, no sampling: 218 s end-to-end measured against Neon); (4) a feature with no live values is counted as drifted and listed as `empty_columns` instead of being dropped or crashing Evidently; (5) one report for both targets, using the price champion's window (the renewable-share window differs by one day). First real run (6 Dec): drift share 0.71 (22/31), retraining suggested; five provider-forecast features empty in the live window | Downgrade pandas for the whole project; write own KS/Wasserstein tests; sample the reference; drop empty columns | Pinning pandas back would touch every module mid-live-week; Evidently is the spec's tool and works with the shim; the full window costs ~4 min on a free runner; an empty live input is the most important drift to report |
 | 65 | 2026-12-07 | Diagnosis of the first drift report (0.71): (1) `wind_fc_mw`, `solar_fc_mw`, `residual_load_fc`, `ren_share_fc_provider` and `wind_fc_change_1d` are empty in the training features too (provider wind/solar forecasts appear around 18:00 on D-1, after the 10:00 cutoff, as foreseen in #36), so the model never used them. The drift check now lists columns that are empty in the reference as `unused_columns` and leaves them out of the share; only columns the model was trained with but that are empty live count as drifted (`empty_columns`). (2) The real train/serve gap: `load_fc_mw` is 100 % filled in training (back-fill issue time D-1 10:00) but 0 % live, because the 07:15 snapshot runs before tomorrow's load forecast is published and the 08:15/09:15 runs skipped as "already stored". `ingest_forecasts` now skips only if today's snapshot succeeded **and** tomorrow is complete (every slot of tomorrow has a load and a weather forecast fetched today); otherwise it fetches again, and every run records `tomorrow_load_slots` / `tomorrow_weather_slots` / `complete`. A fourth on-time trigger at 09:45 (cron-job.org) is added. (3) Weather was missing on 7 Dec only because its snapshot ran at 11:02 (manual catch-up before go-live); since cron-job.org it is complete | Move the cutoff to 10:45 with snapshots until 10:35 (more slack for load); drop `load_fc_mw` and retrain | The recorded coverage per run shows when load is really published; the cutoff (spec 10:00, used by every backtest) changes only if load does not arrive by 09:45. Dropping a strong feature would cost accuracy for a scheduling problem |
-| 66 | 2026-12-07 | Step 8.3: failure alerts come from one `alerts` workflow (`workflow_run` on all workflows, conclusion failure), not a step in every workflow; rule alerts and the retrain trigger live in the monitor job. The retrain is started with `workflow_dispatch` through the GitHub API with the job's `GITHUB_TOKEN` (`actions: write`), not with a flag file. A 7-day cooldown (`monitoring.retrain_cooldown_days`) counts the last successful retrain or the last successful dispatch. The demo lowers the thresholds with manual workflow inputs that apply to one run only. One webhook payload carries `content` (Discord) and `text` (Slack). The owner chose no Discord/Slack: without `ALERT_WEBHOOK_URL` alerts go to one GitHub issue "GridSense alerts" (comment on the open one, or a new issue; `issues: write`), which GitHub e-mails to the owner, plus GitHub's own e-mail for failed workflows; a broken alert channel never fails a job | Alert step in each workflow; flag file read by the scheduled retrain; changing the thresholds on a branch | One place for failure alerts that also covers workflows added later. The dispatch starts the retrain at once, while a flag file would wait for Sunday. Without a cooldown, a lasting alert would start a multi-hour retrain every evening. Run inputs need no restore step, so a threshold cannot be left lowered by mistake |
-| 67 | 2026-12-07 | No automated commits: the daily summary (#63) and the drift reports (#64) are deployed together as a GitHub Pages artifact (`actions/upload-pages-artifact` + `actions/deploy-pages`, Pages source "GitHub Actions"); the monitor job downloads the previous site (summary + dated reports) from the live URL at the start. `reports/daily_summary.csv` and the `gh-pages` branch are removed; the monitor needs `contents: read` only | Keep the bot commit to `main` and the `gh-pages` branch (#63, #64); commit under the owner's name | The owner wants the repository history and contributor list to show only their own work; a bot commit every evening would add `github-actions[bot]`, and committing as the owner would misattribute automated commits. If the live site is unreachable at the start of a run, older dated reports are not carried over (the last 30 days of the summary are recomputed from Neon anyway) |
-| 68 | 2026-12-07 | Step 8.4: (1) one `README.md` is the only document; design notes, operations guide (the step's `docs/operations.md`), production log and decision log are sections of it, and `docs/` is removed. (2) The monthly `usage` workflow stores the Neon report (database size, exact rows and size per table) in `pipeline_runs`; the monitor publishes all reports as `usage.csv` on GitHub Pages next to `daily_summary.csv` instead of adding rows to the daily summary, whose columns are per day and target. (3) The storage limit is 1 GB (`monitoring.neon_storage_limit_mb`; Neon raised the free plan from 0.5 GB) with a warning at 70 % (`storage_warn_share`): a GitHub warning annotation plus an alert | Separate files under `docs/`; usage rows inside `daily_summary.csv` | The owner wants a single, recruiter-friendly document; a table of a different shape in one CSV would break its readers. Limits live in the config so a plan change is a one-line edit |
+| 66 | 2026-12-07 | Step 8.3: failure alerts come from one `alerts` workflow (`workflow_run` on all workflows, conclusion failure), not a step in every workflow; rule alerts and the retrain trigger live in the monitor job. The retrain is started with `workflow_dispatch` through the GitHub API with the job's `GITHUB_TOKEN` (`actions: write`), not with a flag file. A 7-day cooldown (`monitoring.retrain_cooldown_days`) counts the last successful retrain or the last successful dispatch. The demo lowers the thresholds with manual workflow inputs that apply to one run only. One webhook payload carries `content` (Discord) and `text` (Slack). No Discord/Slack is used: without `ALERT_WEBHOOK_URL` alerts go to one GitHub issue "GridSense alerts" (comment on the open one, or a new issue; `issues: write`), which GitHub e-mails to the owner, plus GitHub's own e-mail for failed workflows; a broken alert channel never fails a job | Alert step in each workflow; flag file read by the scheduled retrain; changing the thresholds on a branch | One place for failure alerts that also covers workflows added later. The dispatch starts the retrain at once, while a flag file would wait for Sunday. Without a cooldown, a lasting alert would start a multi-hour retrain every evening. Run inputs need no restore step, so a threshold cannot be left lowered by mistake |
+| 67 | 2026-12-07 | No automated commits: the daily summary (#63) and the drift reports (#64) are deployed together as a GitHub Pages artifact (`actions/upload-pages-artifact` + `actions/deploy-pages`, Pages source "GitHub Actions"); the monitor job downloads the previous site (summary + dated reports) from the live URL at the start. `reports/daily_summary.csv` and the `gh-pages` branch are removed; the monitor needs `contents: read` only | Keep the bot commit to `main` and the `gh-pages` branch (#63, #64); commit under a personal name | The repository history and contributor list should show only human-authored commits; a bot commit every evening would add `github-actions[bot]`, and committing under a personal name would misattribute automated commits. If the live site is unreachable at the start of a run, older dated reports are not carried over (the last 30 days of the summary are recomputed from Neon anyway) |
+| 68 | 2026-12-07 | Step 8.4: (1) one `README.md` is the only document; design notes, operations guide (the step's `docs/operations.md`), production log and decision log are sections of it, and `docs/` is removed. (2) The monthly `usage` workflow stores the Neon report (database size, exact rows and size per table) in `pipeline_runs`; the monitor publishes all reports as `usage.csv` on GitHub Pages next to `daily_summary.csv` instead of adding rows to the daily summary, whose columns are per day and target. (3) The storage limit is 1 GB (`monitoring.neon_storage_limit_mb`; Neon raised the free plan from 0.5 GB) with a warning at 70 % (`storage_warn_share`): a GitHub warning annotation plus an alert | Separate files under `docs/`; usage rows inside `daily_summary.csv` | One document is easier to read and keep current; a table of a different shape in one CSV would break its readers. Limits live in the config so a plan change is a one-line edit |
 
 </details>
 
