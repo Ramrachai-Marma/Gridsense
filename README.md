@@ -210,7 +210,7 @@ is already done, and records each run (success, skipped, waiting or failed, with
 
 GitHub cron runs in UTC and often starts late, so every job fires at several UTC times and
 decides for itself whether it is inside its Berlin window. cron-job.org triggers the
-morning jobs and the price ingestion on time. Berlin is UTC+1 in winter and UTC+2 in summer.
+morning jobs, the price ingestion and the monitor on time. Berlin is UTC+1 in winter and UTC+2 in summer.
 
 | Workflow | Trigger (UTC) | Berlin time | Window (Berlin) | Done when |
 |---|---|---|---|---|
@@ -218,7 +218,7 @@ morning jobs and the price ingestion on time. Berlin is UTC+1 in winter and UTC+
 | `forecast_daily` | cron-job.org; backup cron `40 8,9,10,13 * * *` | 10:40 | from 10:30 | tomorrow's forecast issued at the cutoff is stored |
 | `ingest_prices` | cron-job.org; backup cron `10,40 11-15 * * *` | 13:15, 13:45, 14:30, 15:30 | 13:00–23:59, gives up after 16:00 | tomorrow's auction prices are complete |
 | `evaluate_daily` | after each `ingest_prices` run | – | – | the day is scored |
-| `monitor` | `10 15,16,17 * * *` | 16:10–19:10 | from 17:00 | it ran today |
+| `monitor` | cron-job.org; backup cron `10 15,16,17 * * *` | 16:10–19:10 | from 17:00 | it ran today |
 | `retrain` | `0 1,2,3 * * 0`, or dispatched by `monitor` | Sunday 02:00–05:00 | Sunday from 02:30 | this ISO week is retrained |
 | `usage` | `0 6 1 * *` | 1st of the month, 07:00 | – | this month is reported |
 | `ci` / `deploy` | push to `main` / green `ci` | – | – | – |
@@ -367,10 +367,10 @@ specification and its build plan. Highlights: free stack instead of Azure (#51),
 leakage rules (#33, #35, #36), conformal calibration (#40, #41), promotion gate (#54),
 late-cron handling (#59, #61), continuous deployment (#62), monitoring and drift (#63–#65),
 alerts and triggered retraining (#66), no automated commits (#67), single README and
-usage report (#68), cutoff 10:30 (#69), storage pruning (#70), always-awake demo (#71), dashboard wording (#72, #73).
+usage report (#68), cutoff 10:30 (#69), storage pruning (#70), always-awake demo (#71), dashboard wording (#72, #73), monitoring page (#74).
 
 <details>
-<summary>Show all 73 decisions</summary>
+<summary>Show all 74 decisions</summary>
 
 | # | Date | Decision | Alternatives considered | Reason |
 |---|------|----------|-------------------------|--------|
@@ -447,6 +447,7 @@ usage report (#68), cutoff 10:30 (#69), storage pruning (#70), always-awake demo
 | 71 | 2026-12-08 | Keep the demo awake. Dashboard: a `keep_awake` workflow (every 2 h) opens it in headless Chromium (Playwright, `scripts/keep_awake.py`), clicks "Yes, get this app back up!" if needed and waits for the start page heading; the visit also wakes the API through the dashboard. API: cron-job.org requests `/openapi.json` every 10 min, which keeps Render awake without touching the database | Accept the sleep page; ping the dashboard with plain HTTP; ping `/api/v1/health`; a paid plan | A recruiter who meets a sleep page may not wait. Streamlit counts only real browser sessions, so an HTTP ping would not help. `/health` queries Neon, and a ping every 10 min would keep Neon's compute running all month, more than the free 100 CU-hours; `/openapi.json` is served from memory. One always-on Render service uses ~744 of the 750 free hours. A failed visit is not sent to the alerts issue, so a short Streamlit outage cannot flood the inbox |
 | 72 | 2026-12-08 | Dashboard start page renamed from "Tomorrow" to "Day-ahead forecast" with a context line (bidding zone, delivery day, issue time before the 12:00 auction, model versions) and a short explanation of P50 and the P10-P90 band. KPI cards have neutral notes without up/down arrows ("at 18:00", "avg ... · 21 % below the day"); charts have plain-language legends and no scroll or drag zoom; "Performance" is now "Model performance". `scripts/keep_awake.py` waits for the new heading | Keep the short labels | A visitor without energy-market background could not tell what "Tomorrow" referred to; a green arrow next to a price read as "price went up"; a page scroll zoomed the chart by accident |
 | 73 | 2026-12-08 | The other dashboard pages get the same treatment: a one-line purpose under each title, bordered KPI cards with units in the label, model versions shown as "v3", readable names for the model inputs in the SHAP chart (a test fails if a feature has no label), and clearer pipeline table headings. Model performance gets a Live / Backtest (180 days) selector (default Live), a note on when live evaluation started, and a link to the production log under a degraded or alert status | Hide the pre-go-live days; show only the backtest | The live window is still short and includes the incidents of 4-6 Dec (MAE up to 440), so it reads far worse than the backtest. Hiding them would be dishonest; putting both side by side, with the reason, is not |
+| 74 | 2026-12-08 | Monitoring page: a one-line overall status banner (worst of the drift check and each target's performance, with what happens next), a "last updated" time in Berlin time, numbers rounded to one decimal ("4.7× the backtest MAE (30.8)" instead of "ratio 4.661"), and the names of inputs without live values as a tooltip. `monitor` is also triggered by cron-job.org at 17:10 (`scheduled=true`), because GitHub cron skipped it on 8 Dec | Leave the cards as they were; rely on GitHub cron | A reader should see the state of the system in one line before reading any number; a missed evening means no drift check and an outdated page |
 
 </details>
 

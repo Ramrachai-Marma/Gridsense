@@ -126,8 +126,12 @@ def test_index_shows_status_cards_and_performance(tmp_path: Path) -> None:
     index = (tmp_path / "index.html").read_text(encoding="utf-8")
     assert "<title>GridSense · Model monitoring</title>" in index
     assert "62%" in index and "16 / 26" in index and "retraining suggested at ≥ 50%" in index
-    assert "Day-ahead price · 7-day MAE" in index and "160.741" in index  # latest row wins
-    assert "150.000" not in index and "pill bad'>alert" in index and "pill ok'>ok" in index
+    assert "Day-ahead price · 7-day MAE" in index and "160.7 " in index  # latest row wins
+    assert "150.0 " not in index and "pill bad'>alert" in index and "pill ok'>ok" in index
+    assert "5.8× the backtest MAE (27.7)" in index and "5.801" not in index
+    assert "<abbr title='load_fc_mw'>1</abbr>" in index
+    assert "banner is-bad" in index and "day-ahead price forecast error alert" in index
+    assert "data drift 62%" in index and "Last updated" in index and "(Berlin time)" in index
     assert "https://gridsense-forecast.streamlit.app" in index and "github.com/" in index
     assert "prefers-color-scheme:dark" in index and "name='viewport'" in index
 
@@ -137,3 +141,4 @@ def test_index_without_performance_summary(tmp_path: Path) -> None:
                                            "retrain_suggested": False}, None))  # fmt: skip
     index = (tmp_path / "index.html").read_text(encoding="utf-8")
     assert "Day-ahead price · 7-day MAE" not in index and "pill ok'>ok" in index
+    assert "banner is-ok" in index and "All systems normal" in index

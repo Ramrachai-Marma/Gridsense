@@ -33,6 +33,7 @@ import pandas as pd
 from sqlalchemy import Engine, text
 
 from gridsense.config import settings
+from gridsense.timeutils import local_tz
 
 log = logging.getLogger(__name__)
 
@@ -257,7 +258,17 @@ th{font-size:13px;color:var(--muted);font-weight:600}
 tr:last-child td{border-bottom:0}
 tbody tr:hover{background:var(--bg)}
 footer{margin-top:32px;color:var(--muted);font-size:13px}
+.banner{display:flex;gap:12px;align-items:center;padding:12px 16px;border-radius:12px;
+margin:0 0 16px;border:1px solid var(--line);background:var(--card)}
+.banner .dot{width:10px;height:10px;border-radius:50%;flex:none}
+.banner.is-ok .dot{background:var(--ok)}.banner.is-warn .dot{background:var(--warn)}
+.banner.is-bad .dot{background:var(--bad)}
+.banner b{font-weight:650}.banner.is-ok b{color:var(--ok)}
+.banner.is-warn b{color:var(--warn)}.banner.is-bad b{color:var(--bad)}
+.updated{color:var(--muted);font-size:13px;margin:6px 0 0}
+abbr{text-decoration:underline dotted;cursor:help}
 """
+STATUS_RANK = {"ok": 0, "warn": 1, "bad": 2}
 
 
 def _pill(text: str, style: str) -> str:
@@ -282,6 +293,14 @@ def _latest_performance(site: Path) -> dict[str, dict[str, str]]:
     return latest
 
 
+def _fmt(value: str | None, digits: int = 1) -> str:
+    """'143.724' -> '143.7'; anything unparsable -> '–'."""
+    try:
+        return f"{float(value or ''):.{digits}f}"
+    except ValueError:
+        return "–"
+
+
 def _performance_cards(site: Path) -> str:
     cards = []
     for target, row in _latest_performance(site).items():
@@ -289,17 +308,48 @@ def _performance_cards(site: Path) -> str:
         status = row.get("status") or "no data"
         cards.append(
             f"<div class='card'><div class='label'>{html.escape(name)} · 7-day MAE</div>"
-            f"<div class='value'>{html.escape(row.get('mae_7d') or '–')} "
+            f"<div class='value'>{_fmt(row.get('mae_7d'))} "
             f"<span class='note'>{unit}</span></div>"
-            f"<div class='note'>backtest {html.escape(row.get('backtest_mae') or '–')} · ratio "
-            f"{html.escape(row.get('ratio') or '–')} · {html.escape(row.get('date', ''))}</div>"
+            f"<div class='note'>{_fmt(row.get('ratio'))}× the backtest MAE "
+            f"({_fmt(row.get('backtest_mae'))}) · as of {html.escape(row.get('date', ''))}</div>"
             f"<div style='margin-top:8px'>{_pill(status, PERF_STYLE.get(status, 'warn'))}</div>"
             "</div>"
         )
     return "".join(cards)
 
 
-def _write_index(site: Path, folder: Path) -> None:
+def _banner(latest_drift: dict[str, Any] | None, performance: dict[str, dict[str, str]]) -> str:
+    """One-line overall status: the worst of the drift check and every target's performance."""
+    issues: list[tuple[str, str]] = []
+    for target, row in performance.items():
+        status = row.get("status") or ""
+        if status in ("degraded", "alert"):
+            name = TARGET_LABELS.get(target, (target, ""))[0].lower()
+            issues.append((PERF_STYLE[status], f"{name} forecast error {status}"))
+    if latest_drift and latest_drift.get("retrain_suggested"):
+        issues.append(("warn", f"data drift {latest_drift.get('drift_share', 0):.0%}"))
+    if not issues:
+        return ("<div class='banner is-ok'><span class='dot'></span>"
+                "<span><b>All systems normal.</b> "
+                "Forecast error and input data are within their limits.</span></div>")  # fmt: skip
+    level = max((s for s, _ in issues), key=STATUS_RANK.__getitem__)
+    title = "Action in progress" if level == "bad" else "Attention"
+    text = "; ".join(html.escape(i) for _, i in issues)
+    return (f"<div class='banner is-{level}'><span class='dot'></span>"
+            f"<span><b>{title}:</b> {text}. "
+            "Retraining starts automatically (at most once every 7 days); a new model goes live "
+            "only if it beats the current one.</span></div>")  # fmt: skip
+
+
+def _empty_inputs(s: dict[str, Any]) -> str:
+    """Count of inputs without live values, with their names as a tooltip."""
+    empty = s.get("empty_columns") or []
+    if not empty:
+        return "0"
+    return f"<abbr title='{html.escape(', '.join(empty))}'>{len(empty)}</abbr>"
+
+
+def _write_index(site: Path, folder: Path, now: datetime | None = None) -> None:
     summaries = []
     for summary_file in sorted(folder.glob("????-??-??.json"), reverse=True):
         s = json.loads(summary_file.read_text(encoding="utf-8"))
@@ -309,7 +359,7 @@ def _write_index(site: Path, folder: Path) -> None:
         rows.append(f"<tr><td><a href='{DRIFT_DIR}/{day}.html'>{day}</a></td>"
                     f"<td>{s.get('drift_share', 0):.0%}</td>"
                     f"<td>{s.get('n_drifted')} / {s.get('n_columns')}</td>"
-                    f"<td>{len(s.get('empty_columns') or [])}</td>"
+                    f"<td>{_empty_inputs(s)}</td>"
                     f"<td>{_drift_pill(s)}</td></tr>")  # fmt: skip
     cards = ""
     if summaries:
@@ -323,10 +373,12 @@ def _write_index(site: Path, folder: Path) -> None:
             f"<div style='margin-top:8px'>{_drift_pill(s)}</div></div>"
             f"<div class='card'><div class='label'>Drifted features</div>"
             f"<div class='value'>{s.get('n_drifted')} / {s.get('n_columns')}</div>"
-            f"<div class='note'>checked {day} · "
-            f"{len(s.get('empty_columns') or [])} with no live values</div></div>"
+            f"<div class='note'>checked {day} · {_empty_inputs(s)} "
+            "input(s) with no live values</div></div>"
         )
     cards += _performance_cards(site)
+    banner = _banner(summaries[0][1] if summaries else None, _latest_performance(site))
+    updated = (now or datetime.now(UTC)).astimezone(local_tz())
     page = (
         "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width,initial-scale=1'>"
@@ -336,10 +388,11 @@ def _write_index(site: Path, folder: Path) -> None:
         f"<style>{PAGE_CSS}</style></head><body><div class='wrap'>"
         "<header><div><h1>GridSense · Model monitoring</h1>"
         "<p class='sub'>Live data drift and forecast performance of the German day-ahead "
-        "price and renewable-share models. Updated every evening by GitHub Actions.</p></div>"
+        "price and renewable-share models. Updated every evening by GitHub Actions.</p>"
+        f"<p class='updated'>Last updated {updated:%a %d %b %Y, %H:%M} (Berlin time)</p></div>"
         f"<nav class='nav'><a href='{DASHBOARD_URL}'>Dashboard</a>"
         f"<a href='{REPO_URL}'>GitHub</a></nav></header>"
-        f"<section class='grid'>{cards}</section>"
+        f"{banner}<section class='grid'>{cards}</section>"
         "<h2>Reports and data</h2><div class='buttons'>"
         f"<a class='primary' href='{DRIFT_DIR}/latest.html'>Open latest drift report</a>"
         "<a href='daily_summary.csv'>Daily performance (CSV)</a>"
