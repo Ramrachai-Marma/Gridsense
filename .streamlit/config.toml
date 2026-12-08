@@ -1,0 +1,16 @@
+# Dashboard look (decision #75): one brand colour, neutral surfaces, no developer menu for
+# visitors. Read by Streamlit from the working directory (repo root locally and on Streamlit
+# Community Cloud, /app in the dashboard image).
+[theme]
+base = "light"
+primaryColor = "#1f6feb"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f6f8fa"
+textColor = "#1f2328"
+font = "sans serif"
+borderColor = "#d1d9e0"
+showWidgetBorder = true
+baseRadius = "medium"
+
+[client]
+toolbarMode = "viewer"

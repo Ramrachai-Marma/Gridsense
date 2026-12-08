@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="48" viewBox="0 0 240 48">
+  <rect x="2" y="4" width="40" height="40" rx="10" fill="#1f6feb"/>
+  <path d="M25 10 L14 27 H21 L18 38 L30 20 H23 Z" fill="#ffffff"/>
+  <text x="52" y="32" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="24"
+        font-weight="700" fill="#1f2328">Grid<tspan fill="#1f6feb">Sense</tspan></text>
+</svg>

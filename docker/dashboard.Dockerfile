@@ -18,7 +18,8 @@ FROM python:3.12-slim
 RUN useradd --uid 10001 --create-home --shell /usr/sbin/nologin gridsense
 WORKDIR /app
 COPY --from=builder /app/.venv /app/.venv
-COPY dashboard/app.py ./app.py
+COPY dashboard/app.py dashboard/logo.svg dashboard/icon.svg ./
+COPY .streamlit ./.streamlit
 ENV PATH=/app/.venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \
     GRIDSENSE_API_URL=http://api:8000 \

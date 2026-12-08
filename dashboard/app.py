@@ -18,6 +18,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -36,10 +37,10 @@ ATTRIBUTION = (
     "Data: Bundesnetzagentur | SMARD.de · energy-charts.info (Fraunhofer ISE) · "
     "Open-Meteo.com (CC BY 4.0). Forecasts are estimates, not trading advice."
 )
-HOSTING_NOTE = (
-    "Runs on free hosting (Render + Streamlit Community Cloud): after a quiet period the first "
-    "load can take up to a minute."
-)
+HOSTING_NOTE = "Hosted on free tiers (Streamlit Community Cloud, Render, Neon)"
+DEVELOPER = "Ramrachai Marma"
+TAGLINE = "Day-ahead electricity price and renewable-share forecasting for Germany"
+ASSETS = Path(__file__).resolve().parent
 WAKING = "Waking up the API, this can take up to a minute…"
 FORECAST_TITLE = "Day-ahead forecast"
 FORECAST_INTRO = (
@@ -251,10 +252,21 @@ def band_figure(
 
 
 def footer() -> None:
-    """Data attribution (shown on every page)."""
+    """Data attribution, hosting and developer credit (shown on every page)."""
     st.divider()
     st.caption(ATTRIBUTION)
-    st.caption(HOSTING_NOTE)
+    st.caption(f"{HOSTING_NOTE} · Developed by **{DEVELOPER}**")
+
+
+def sidebar_brand() -> None:
+    """Logo above the navigation; tagline and developer credit below it."""
+    logo, icon = ASSETS / "logo.svg", ASSETS / "icon.svg"
+    if logo.exists():
+        st.logo(str(logo), size="large", icon_image=str(icon) if icon.exists() else None)
+    with st.sidebar:
+        st.caption(TAGLINE)
+        st.divider()
+        st.caption(f"Developed by **{DEVELOPER}**")
 
 
 def show_error(err: ApiError) -> None:
@@ -687,7 +699,9 @@ def main() -> None:
         st.Page(performance_page, title="Model performance", icon=":material/monitoring:"),
         st.Page(model_page, title="Model & data", icon=":material/database:"),
     ]
-    st.navigation(pages).run()
+    navigation = st.navigation(pages)
+    sidebar_brand()
+    navigation.run()
 
 
 if __name__ == "__main__":

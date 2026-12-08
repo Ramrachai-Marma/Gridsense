@@ -287,7 +287,15 @@ def test_footer_has_attribution_and_hosting_note() -> None:
     text = captions(at)
     for source in ("SMARD.de", "energy-charts.info", "Open-Meteo"):
         assert source in text
-    assert "free hosting" in text
+    assert "free tiers" in text and "Developed by **Ramrachai Marma**" in text
+
+
+def test_brand_assets_exist() -> None:
+    """Logo, icon and theme ship with the app (Streamlit Cloud and the Docker image)."""
+    root = Path(dashboard.__file__).resolve().parent
+    assert (root / "logo.svg").exists() and (root / "icon.svg").exists()
+    config = (root.parent / ".streamlit" / "config.toml").read_text(encoding="utf-8")
+    assert 'primaryColor = "#1f6feb"' in config and 'toolbarMode = "viewer"' in config
 
 
 def test_dashboard_uses_material_icons_not_emoji() -> None:

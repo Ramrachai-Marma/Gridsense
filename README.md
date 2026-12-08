@@ -367,10 +367,10 @@ specification and its build plan. Highlights: free stack instead of Azure (#51),
 leakage rules (#33, #35, #36), conformal calibration (#40, #41), promotion gate (#54),
 late-cron handling (#59, #61), continuous deployment (#62), monitoring and drift (#63–#65),
 alerts and triggered retraining (#66), no automated commits (#67), single README and
-usage report (#68), cutoff 10:30 (#69), storage pruning (#70), always-awake demo (#71), dashboard wording (#72, #73), monitoring page (#74).
+usage report (#68), cutoff 10:30 (#69), storage pruning (#70), always-awake demo (#71), dashboard wording (#72, #73), monitoring page (#74), dashboard branding (#75).
 
 <details>
-<summary>Show all 74 decisions</summary>
+<summary>Show all 75 decisions</summary>
 
 | # | Date | Decision | Alternatives considered | Reason |
 |---|------|----------|-------------------------|--------|
@@ -448,6 +448,7 @@ usage report (#68), cutoff 10:30 (#69), storage pruning (#70), always-awake demo
 | 72 | 2026-12-08 | Dashboard start page renamed from "Tomorrow" to "Day-ahead forecast" with a context line (bidding zone, delivery day, issue time before the 12:00 auction, model versions) and a short explanation of P50 and the P10-P90 band. KPI cards have neutral notes without up/down arrows ("at 18:00", "avg ... · 21 % below the day"); charts have plain-language legends and no scroll or drag zoom; "Performance" is now "Model performance". `scripts/keep_awake.py` waits for the new heading | Keep the short labels | A visitor without energy-market background could not tell what "Tomorrow" referred to; a green arrow next to a price read as "price went up"; a page scroll zoomed the chart by accident |
 | 73 | 2026-12-08 | The other dashboard pages get the same treatment: a one-line purpose under each title, bordered KPI cards with units in the label, model versions shown as "v3", readable names for the model inputs in the SHAP chart (a test fails if a feature has no label), and clearer pipeline table headings. Model performance gets a Live / Backtest (180 days) selector (default Live), a note on when live evaluation started, and a link to the production log under a degraded or alert status | Hide the pre-go-live days; show only the backtest | The live window is still short and includes the incidents of 4-6 Dec (MAE up to 440), so it reads far worse than the backtest. Hiding them would be dishonest; putting both side by side, with the reason, is not |
 | 74 | 2026-12-08 | Monitoring page: a one-line overall status banner (worst of the drift check and each target's performance, with what happens next), a "last updated" time in Berlin time, numbers rounded to one decimal ("4.7× the backtest MAE (30.8)" instead of "ratio 4.661"), and the names of inputs without live values as a tooltip. `monitor` is also triggered by cron-job.org at 17:10 (`scheduled=true`), because GitHub cron skipped it on 8 Dec | Leave the cards as they were; rely on GitHub cron | A reader should see the state of the system in one line before reading any number; a missed evening means no drift check and an outdated page |
+| 75 | 2026-12-08 | Dashboard branding: a GridSense logo (`dashboard/logo.svg`, `icon.svg`) above the navigation, a one-line tagline and "Developed by Ramrachai Marma" in the sidebar and footer, and a theme in `.streamlit/config.toml` (one brand blue for every control instead of Streamlit's default red, neutral surfaces, `toolbarMode = "viewer"` so visitors see no developer menu). The dashboard image copies the logo and theme. Streamlit Community Cloud's own Fork/GitHub buttons stay: they are drawn by the platform around every app from a public repository, outside the app's iframe | Make the repository private to hide them | A private repository would lose free GitHub Pages (monitoring site) and unlimited Actions minutes, and reviewers could no longer read the code |
 
 </details>
 
