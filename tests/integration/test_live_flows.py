@@ -235,6 +235,50 @@ def test_forecast_daily_survives_a_failed_refresh(engine: Engine) -> None:
     assert "ConnectionError" in out["price_refresh_error"] and forecast_stored(engine, TOMORROW)
 
 
+def store_weather(engine: Engine, day: date, issued: datetime, variable: str, value: float) -> None:
+    with engine.begin() as conn:
+        conn.execute(text(
+            "INSERT INTO weather_forecast (issue_time_utc, ts_utc, location, variable, value) "
+            "VALUES (:i, :t, 'berlin', :v, :x)"),
+            [{"i": issued, "t": t, "v": variable, "x": value}
+             for t in day_index(day).to_pydatetime()])  # fmt: skip
+
+
+def test_prune_keeps_exactly_what_the_features_read(engine: Engine) -> None:
+    """Decision #70: earlier, later and unused weather rows go; the features stay the same."""
+    from gridsense.features.build import build_features
+    from gridsense.ingestion.prune import prune_weather
+
+    after_tomorrow = TOMORROW + timedelta(days=1)
+    for hh, value in ((7, 1.0), (8, 2.0), (9, 3.0), (11, 9.0)):  # 11:00 is after the cutoff
+        store_weather(engine, TOMORROW, at(hh, 15).now, "temperature_2m", value)
+    store_weather(engine, TOMORROW, at(9, 15).now, "wind_speed_10m", 4.0)  # not a feature
+    store_weather(engine, after_tomorrow, at(9, 15).now, "temperature_2m", 5.0)  # cutoff ahead
+    n = len(day_index(TOMORROW))
+
+    before = build_features(TOMORROW, forecast_cutoff(TOMORROW), engine)
+    assert (before["temp_fc"] == 3.0).all()  # the 09:15 issue: latest at the 10:30 cutoff
+
+    assert prune_weather(engine, at(10, 40).now) == 4 * n  # 07:15, 08:15, 11:15, wind_10m
+    after = build_features(TOMORROW, forecast_cutoff(TOMORROW), engine)
+    pd.testing.assert_frame_equal(before, after)
+    assert count(engine, "SELECT count(*) FROM weather_forecast") == 2 * n  # + day after
+    assert prune_weather(engine, at(10, 40).now) == 0  # idempotent
+
+
+def test_forecast_daily_prunes_and_survives_a_failed_prune(engine: Engine) -> None:
+    with_price_lags(engine)
+    out = forecast_daily_flow.fn(at(11), engine, loader, no_refresh, lambda e, now: 7)
+    assert out["pruned_weather_rows"] == 7
+
+    def broken(eng: Engine, now: datetime) -> int:
+        raise RuntimeError("disk")
+
+    out = forecast_daily_flow.fn(at(12, manual=True, force=True), engine, loader, no_refresh,
+                                 broken)  # fmt: skip
+    assert "RuntimeError" in out["prune_error"] and forecast_stored(engine, TOMORROW)
+
+
 def test_older_lag_day_may_miss_a_few_slots(engine: Engine) -> None:
     from flows.forecast import missing_price_inputs
 

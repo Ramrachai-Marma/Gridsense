@@ -13,6 +13,10 @@ Inputs (decision #60): before forecasting, the job re-fetches the day-ahead pric
 lag day is mostly missing, the job fails (red workflow + GitHub e-mail) instead of storing a
 forecast built on empty price features.
 
+Storage (decision #70): after a successful forecast the job deletes the weather-forecast rows
+that no feature will ever read (``gridsense.ingestion.prune``). A failed clean-up is logged and
+never fails the job.
+
 Run by hand:   uv run python -m flows.forecast --manual [--force]
 """
 
@@ -29,6 +33,7 @@ from sqlalchemy import Engine, text
 from flows.schedule import RunContext, run_context, skip_reason, skipped
 from gridsense.db import get_engine, pipeline_run
 from gridsense.features.build import LOOKBACK_DAYS
+from gridsense.ingestion.prune import prune_weather
 from gridsense.models.baselines import day_index
 from gridsense.models.forecast import TARGETS, ChampionLoader, forecast_daily, load_champion
 from gridsense.timeutils import forecast_cutoff
@@ -38,6 +43,7 @@ log = logging.getLogger(__name__)
 PRICE_LOOKBACK_DAYS = LOOKBACK_DAYS  # lags 1..7 of delivery day D+1 = days D-6 .. D (today)
 MIN_LAG_DAY_SHARE = 0.9  # older lag days may miss a few slots (e.g. a short source gap)
 PriceRefresher = Callable[[Engine, date], int]
+Pruner = Callable[[Engine, datetime], int]
 
 
 def refresh_public_prices(engine: Engine, day: date) -> int:
@@ -87,6 +93,7 @@ def forecast_daily_flow(
     engine: Engine | None = None,
     loader: ChampionLoader = load_champion,
     refresher: PriceRefresher = refresh_public_prices,
+    pruner: Pruner = prune_weather,
 ) -> dict[str, Any]:
     """Forecast tomorrow (local) with as_of = its cutoff and store it."""
     ctx = ctx or RunContext(now=datetime.now(UTC), manual=True)
@@ -119,6 +126,11 @@ def forecast_daily_flow(
         missing = [t for t in TARGETS if not isinstance(summary.get(t), dict)]
         if missing:
             raise RuntimeError(f"no forecast stored for {missing}: {summary}")
+        try:
+            details["pruned_weather_rows"] = pruner(engine, ctx.now)
+        except Exception as exc:  # noqa: BLE001 - storage clean-up must not fail the forecast
+            log.warning("weather prune failed: %s: %s", type(exc).__name__, exc)
+            details["prune_error"] = f"{type(exc).__name__}: {exc}"[:300]
         log.info("forecast_daily done: %s", details)
         return dict(details)
 

@@ -256,7 +256,7 @@ morning jobs and the price ingestion on time. Berlin is UTC+1 in winter and UTC+
 
 | Service | Free limit | Current use | How to check |
 |---|---|---|---|
-| Neon Postgres | 1 GB storage per project, 100 CU-hours a month about 55 % at go-live; monthly figures in usage.csv | the monthly `usage` job ([usage.csv](https://ramrachai-marma.github.io/Gridsense/usage.csv)) warns at 70 %; Neon console → Project → **Monitoring** shows compute hours |
+| Neon Postgres | 1 GB storage per project, 100 CU-hours a month | 567 MB at go-live, then almost flat: unread weather snapshots are pruned daily (#70) | the monthly `usage` job ([usage.csv](https://ramrachai-marma.github.io/Gridsense/usage.csv)) warns at 70 %; Neon console → Project → **Monitoring** shows compute hours |
 | DagsHub | MLflow + DVC storage (about 20 GB on the free plan) | MLflow runs and DVC snapshots | DagsHub repository → **Settings → Storage** |
 | Render | 750 instance hours a month; sleeps after 15 min idle | one web service (a sleeping service uses no hours) | Render dashboard → **Billing → Usage** |
 | GitHub Actions | unlimited minutes for public repositories | all workflows | Actions → **Usage metrics** |
@@ -264,8 +264,9 @@ morning jobs and the price ingestion on time. Berlin is UTC+1 in winter and UTC+
 | Streamlit Community Cloud | free public apps; sleep after days without visitors | one app | share.streamlit.io → **My apps** |
 
 **If Neon passes 70 %:**
-- Delete old forecast snapshots. `weather_forecast` is the largest table, and only the issue
-  closest to each cutoff is ever read.
+- Unread weather snapshots are already deleted every day (#70). Deleted rows free space inside
+  Postgres for new rows, so the database stops growing, but its size does not shrink by itself.
+- Run `VACUUM FULL weather_forecast` once from the Neon SQL editor to give the space back.
 - Or shorten what is kept in Neon. The full history stays in the DVC snapshots.
 
 ### Secrets
@@ -364,10 +365,10 @@ specification and its build plan. Highlights: free stack instead of Azure (#51),
 leakage rules (#33, #35, #36), conformal calibration (#40, #41), promotion gate (#54),
 late-cron handling (#59, #61), continuous deployment (#62), monitoring and drift (#63–#65),
 alerts and triggered retraining (#66), no automated commits (#67), single README and
-usage report (#68), cutoff 10:30 (#69).
+usage report (#68), cutoff 10:30 (#69), storage pruning (#70).
 
 <details>
-<summary>Show all 69 decisions</summary>
+<summary>Show all 70 decisions</summary>
 
 | # | Date | Decision | Alternatives considered | Reason |
 |---|------|----------|-------------------------|--------|
@@ -440,6 +441,7 @@ usage report (#68), cutoff 10:30 (#69).
 | 67 | 2026-12-07 | No automated commits: the daily summary (#63) and the drift reports (#64) are deployed together as a GitHub Pages artifact (`actions/upload-pages-artifact` + `actions/deploy-pages`, Pages source "GitHub Actions"); the monitor job downloads the previous site (summary + dated reports) from the live URL at the start. `reports/daily_summary.csv` and the `gh-pages` branch are removed; the monitor needs `contents: read` only | Keep the bot commit to `main` and the `gh-pages` branch (#63, #64); commit under a personal name | The repository history and contributor list should show only human-authored commits; a bot commit every evening would add `github-actions[bot]`, and committing under a personal name would misattribute automated commits. If the live site is unreachable at the start of a run, older dated reports are not carried over (the last 30 days of the summary are recomputed from Neon anyway) |
 | 68 | 2026-12-07 | Step 8.4: (1) one `README.md` is the only document; design notes, operations guide (the step's `docs/operations.md`), production log and decision log are sections of it, and `docs/` is removed. (2) The monthly `usage` workflow stores the Neon report (database size, exact rows and size per table) in `pipeline_runs`; the monitor publishes all reports as `usage.csv` on GitHub Pages next to `daily_summary.csv` instead of adding rows to the daily summary, whose columns are per day and target. (3) The storage limit is 1 GB (`monitoring.neon_storage_limit_mb`; Neon raised the free plan from 0.5 GB) with a warning at 70 % (`storage_warn_share`): a GitHub warning annotation plus an alert | Separate files under `docs/`; usage rows inside `daily_summary.csv` | One document is easier to read and keep current; a table of a different shape in one CSV would break its readers. Limits live in the config so a plan change is a one-line edit |
 | 69 | 2026-12-08 | Forecast cutoff moved from 10:00 to **10:30** Europe/Berlin (`forecast.cutoff_local_time`): the snapshot window is 07:00-10:30 with a fifth run at 10:15, and `forecast_daily` starts at 10:40. cron-job.org also triggers `ingest_prices` (13:15, 13:45, 14:30, 15:30, with `scheduled=true`), since GitHub cron started it only once in two days. The back-filled load issue time stays D-1 10:00, so training data and the current champions are unchanged; the backtest results above were computed with the 10:00 cutoff | Keep 10:00 and drop `load_fc_mw`, then retrain; keep 10:00 and accept the train/serve gap | Measured on 8 Dec: snapshots at 07:15, 08:15, 09:15 and 09:45 had 0 of 96 load slots for the next day, which matches the EU rule (day-ahead load published by 10:00, 2 h before gate closure). The model was trained with that load forecast, so live it lacked one of its strongest inputs. 10:30 still leaves 1.5 h before the 12:00 auction, and a feature row built at 10:30 contains everything a 10:00 row did |
+| 70 | 2026-12-08 | `forecast_daily` prunes `weather_forecast` after each successful forecast (`gridsense.ingestion.prune`): for every delivery day of the last 30 days whose cutoff has passed it keeps, per slot, location and variable, only the latest issue at or before the cutoff, and deletes earlier snapshots, snapshots issued after the cutoff and variables that are not features. The query bounds the issue time (the primary key starts with it), so all 30 days take ~4 s on Neon instead of a full scan of 2.4 M rows. A failed prune is logged and never fails the forecast. `generation_forecast` is not pruned | Add a `(ts_utc, location, variable)` index; monthly manual clean-up; a paid Neon plan; store fewer snapshots | Since #65 up to five snapshots a day stored ~37k weather rows (~6-7 MB) per day while the features read ~2.3k, which would have filled the free 1 GB around February 2027. Features read only that latest issue, so pruning a day after its cutoff never changes training, backtests or drift (an integration test compares the features before and after). An extra index would itself cost ~100 MB. `generation_forecast` grows by ~500 rows a day and feeds the renewable-share benchmark, so it is kept whole. First run: 72k rows |
 
 </details>
 
