@@ -36,9 +36,9 @@ model is promoted only if it beats the current champion.
 | API (OpenAPI docs) | https://gridsense-api-du5t.onrender.com/docs |
 | Drift reports, daily summary, usage | https://ramrachai-marma.github.io/Gridsense/ |
 
-> **Free hosting:** the API sleeps after 15 minutes without traffic, so the first request can
-> take up to a minute while it wakes up. The dashboard shows "Waking up the API…" and retries
-> on its own.
+> **Free hosting:** both services would sleep when nobody uses them. A scheduled headless
+> browser visit keeps the dashboard awake and a ping keeps the API awake (decision #71). If the
+> API is ever starting up, the dashboard shows "Waking up the API…" and retries on its own.
 
 ## Contents
 
@@ -224,6 +224,8 @@ morning jobs and the price ingestion on time. Berlin is UTC+1 in winter and UTC+
 | `ci` / `deploy` | push to `main` / green `ci` | – | – | – |
 | `alerts` | any workflow above fails | – | – | – |
 | `rollback` | manual only | – | – | – |
+| `keep_awake` | `17 */2 * * *` | every 2 hours | – | the dashboard rendered in a headless browser |
+| API ping | cron-job.org, GET `/openapi.json` | every 10 min | – | – |
 
 ### Run a job by hand
 
@@ -248,7 +250,7 @@ morning jobs and the price ingestion on time. Berlin is UTC+1 in winter and UTC+
 | Service | Symptom | Action |
 |---|---|---|
 | API (Render) | first request is slow, then 502/504 | Normal cold start: wait up to a minute. If it persists: Render dashboard → `gridsense-api` → **Manual Deploy → Deploy latest commit**, or Actions → **deploy** → Run workflow. |
-| Dashboard (Streamlit) | "This app has gone to sleep" | Click **Yes, get this app back up!** (apps sleep after days without visitors). |
+| Dashboard (Streamlit) | "This app has gone to sleep" | Should not happen while `keep_awake` runs. Click **Yes, get this app back up!**, then check Actions → **keep_awake**. |
 | Database (Neon) | first query takes a few seconds | Normal: Neon scales to zero after 5 minutes idle and wakes up on the next connection. |
 | Scheduled jobs | GitHub disabled the cron after 60 days without activity | Actions → *workflow* → **Enable workflow**. The cron-job.org triggers keep the morning jobs running anyway. |
 
@@ -258,10 +260,10 @@ morning jobs and the price ingestion on time. Berlin is UTC+1 in winter and UTC+
 |---|---|---|---|
 | Neon Postgres | 1 GB storage per project, 100 CU-hours a month | 567 MB at go-live, then almost flat: unread weather snapshots are pruned daily (#70) | the monthly `usage` job ([usage.csv](https://ramrachai-marma.github.io/Gridsense/usage.csv)) warns at 70 %; Neon console → Project → **Monitoring** shows compute hours |
 | DagsHub | MLflow + DVC storage (about 20 GB on the free plan) | MLflow runs and DVC snapshots | DagsHub repository → **Settings → Storage** |
-| Render | 750 instance hours a month; sleeps after 15 min idle | one web service (a sleeping service uses no hours) | Render dashboard → **Billing → Usage** |
+| Render | 750 instance hours a month; sleeps after 15 min idle | one web service kept awake: ~744 hours a month | Render dashboard → **Billing → Usage** |
 | GitHub Actions | unlimited minutes for public repositories | all workflows | Actions → **Usage metrics** |
 | GitHub Pages | 1 GB site, 100 GB transfer a month | about 30 reports × 4 MB | Settings → **Pages** |
-| Streamlit Community Cloud | free public apps; sleep after days without visitors | one app | share.streamlit.io → **My apps** |
+| Streamlit Community Cloud | free public apps; sleep without visitors | one app, visited every 2 hours by `keep_awake` | share.streamlit.io → **My apps** |
 
 **If Neon passes 70 %:**
 - Unread weather snapshots are already deleted every day (#70). Deleted rows free space inside
@@ -365,10 +367,10 @@ specification and its build plan. Highlights: free stack instead of Azure (#51),
 leakage rules (#33, #35, #36), conformal calibration (#40, #41), promotion gate (#54),
 late-cron handling (#59, #61), continuous deployment (#62), monitoring and drift (#63–#65),
 alerts and triggered retraining (#66), no automated commits (#67), single README and
-usage report (#68), cutoff 10:30 (#69), storage pruning (#70).
+usage report (#68), cutoff 10:30 (#69), storage pruning (#70), always-awake demo (#71).
 
 <details>
-<summary>Show all 70 decisions</summary>
+<summary>Show all 71 decisions</summary>
 
 | # | Date | Decision | Alternatives considered | Reason |
 |---|------|----------|-------------------------|--------|
@@ -442,6 +444,7 @@ usage report (#68), cutoff 10:30 (#69), storage pruning (#70).
 | 68 | 2026-12-07 | Step 8.4: (1) one `README.md` is the only document; design notes, operations guide (the step's `docs/operations.md`), production log and decision log are sections of it, and `docs/` is removed. (2) The monthly `usage` workflow stores the Neon report (database size, exact rows and size per table) in `pipeline_runs`; the monitor publishes all reports as `usage.csv` on GitHub Pages next to `daily_summary.csv` instead of adding rows to the daily summary, whose columns are per day and target. (3) The storage limit is 1 GB (`monitoring.neon_storage_limit_mb`; Neon raised the free plan from 0.5 GB) with a warning at 70 % (`storage_warn_share`): a GitHub warning annotation plus an alert | Separate files under `docs/`; usage rows inside `daily_summary.csv` | One document is easier to read and keep current; a table of a different shape in one CSV would break its readers. Limits live in the config so a plan change is a one-line edit |
 | 69 | 2026-12-08 | Forecast cutoff moved from 10:00 to **10:30** Europe/Berlin (`forecast.cutoff_local_time`): the snapshot window is 07:00-10:30 with a fifth run at 10:15, and `forecast_daily` starts at 10:40. cron-job.org also triggers `ingest_prices` (13:15, 13:45, 14:30, 15:30, with `scheduled=true`), since GitHub cron started it only once in two days. The back-filled load issue time stays D-1 10:00, so training data and the current champions are unchanged; the backtest results above were computed with the 10:00 cutoff | Keep 10:00 and drop `load_fc_mw`, then retrain; keep 10:00 and accept the train/serve gap | Measured on 8 Dec: snapshots at 07:15, 08:15, 09:15 and 09:45 had 0 of 96 load slots for the next day, which matches the EU rule (day-ahead load published by 10:00, 2 h before gate closure). The model was trained with that load forecast, so live it lacked one of its strongest inputs. 10:30 still leaves 1.5 h before the 12:00 auction, and a feature row built at 10:30 contains everything a 10:00 row did |
 | 70 | 2026-12-08 | `forecast_daily` prunes `weather_forecast` after each successful forecast (`gridsense.ingestion.prune`): for every delivery day of the last 30 days whose cutoff has passed it keeps, per slot, location and variable, only the latest issue at or before the cutoff, and deletes earlier snapshots, snapshots issued after the cutoff and variables that are not features. The query bounds the issue time (the primary key starts with it), so all 30 days take ~4 s on Neon instead of a full scan of 2.4 M rows. A failed prune is logged and never fails the forecast. `generation_forecast` is not pruned | Add a `(ts_utc, location, variable)` index; monthly manual clean-up; a paid Neon plan; store fewer snapshots | Since #65 up to five snapshots a day stored ~37k weather rows (~6-7 MB) per day while the features read ~2.3k, which would have filled the free 1 GB around February 2027. Features read only that latest issue, so pruning a day after its cutoff never changes training, backtests or drift (an integration test compares the features before and after). An extra index would itself cost ~100 MB. `generation_forecast` grows by ~500 rows a day and feeds the renewable-share benchmark, so it is kept whole. First run: 72k rows |
+| 71 | 2026-12-08 | Keep the demo awake. Dashboard: a `keep_awake` workflow (every 2 h) opens it in headless Chromium (Playwright, `scripts/keep_awake.py`), clicks "Yes, get this app back up!" if needed and waits for the start page heading; the visit also wakes the API through the dashboard. API: cron-job.org requests `/openapi.json` every 10 min, which keeps Render awake without touching the database | Accept the sleep page; ping the dashboard with plain HTTP; ping `/api/v1/health`; a paid plan | A recruiter who meets a sleep page may not wait. Streamlit counts only real browser sessions, so an HTTP ping would not help. `/health` queries Neon, and a ping every 10 min would keep Neon's compute running all month, more than the free 100 CU-hours; `/openapi.json` is served from memory. One always-on Render service uses ~744 of the 750 free hours. A failed visit is not sent to the alerts issue, so a short Streamlit outage cannot flood the inbox |
 
 </details>
 

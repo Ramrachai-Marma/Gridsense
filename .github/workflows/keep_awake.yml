@@ -1,0 +1,29 @@
+# Keep the free Streamlit dashboard awake (decision #71): a headless browser opens it every
+# 2 hours, so a visitor never sees the "app has gone to sleep" page. Streamlit counts only real
+# browser sessions as visits; a plain HTTP ping would not keep it awake. The API on Render is
+# kept awake separately by a cron-job.org ping of /openapi.json every 10 minutes.
+name: keep_awake
+
+on:
+  schedule:
+    - cron: "17 */2 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: keep_awake
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  visit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+      - name: Install headless Chromium
+        run: uvx --from playwright==1.65.3 playwright install --with-deps chromium
+      - name: Open the dashboard
+        run: uv run --no-project --python 3.12 --with playwright==1.65.3 python scripts/keep_awake.py
