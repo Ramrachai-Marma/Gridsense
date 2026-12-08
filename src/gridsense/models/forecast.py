@@ -1,6 +1,6 @@
 """Daily D+1 forecast with the champion models (stored in ``predictions``).
 
-For delivery day D the features are built as of the forecast cutoff (D-1 10:00 local), or
+For delivery day D the features are built as of the forecast cutoff (D-1 10:30 local), or
 as of "now" if the job runs earlier. Each registered champion (price, renewable share)
 predicts P10/P50/P90 for every slot. The interval is then re-calibrated with the same rolling
 conformal step as the backtest (decision #41). That step needs the champion's raw forecasts

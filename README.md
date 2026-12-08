@@ -85,9 +85,9 @@ flowchart LR
     OM[Open-Meteo<br/>weather forecasts]
   end
   subgraph Jobs["GitHub Actions + cron-job.org"]
-    ING[ingest_forecasts<br/>07:15-09:45]
-    FC[forecast_daily<br/>10:20]
-    PR[ingest_prices<br/>13:00+]
+    ING[ingest_forecasts<br/>07:15-10:15]
+    FC[forecast_daily<br/>10:40]
+    PR[ingest_prices<br/>13:15+]
     EV[evaluate_daily]
     MON[monitor<br/>17:10]
     RT[retrain<br/>Sunday / triggered]
@@ -132,7 +132,7 @@ Everything runs on free tiers. Azure Container Apps stays the documented product
 
 - All timestamps are stored in UTC. Europe/Berlin only defines the delivery day, which has 92,
   96 or 100 slots (daylight saving). Slots are always derived from the day, never assumed.
-- **Forecast cutoff: D-1 10:00 Europe/Berlin.** A feature may only use data published, or
+- **Forecast cutoff: D-1 10:30 Europe/Berlin** (10:00 until 8 Dec 2026, decision #69). A feature may only use data published, or
   forecasts issued, at or before the cutoff. Every feature row carries the latest publication
   time of its inputs (`input_max_time_utc`), and a mandatory test fails if it lies after the
   cutoff.
@@ -209,14 +209,14 @@ is already done, and records each run (success, skipped, waiting or failed, with
 ### What runs when
 
 GitHub cron runs in UTC and often starts late, so every job fires at several UTC times and
-decides for itself whether it is inside its Berlin window. cron-job.org triggers the two
-time-critical morning jobs on time. Berlin is UTC+1 in winter and UTC+2 in summer.
+decides for itself whether it is inside its Berlin window. cron-job.org triggers the
+morning jobs and the price ingestion on time. Berlin is UTC+1 in winter and UTC+2 in summer.
 
 | Workflow | Trigger (UTC) | Berlin time | Window (Berlin) | Done when |
 |---|---|---|---|---|
-| `ingest_forecasts` | cron-job.org; backup cron `15 5,6,7,8 * * *` | 07:15, 08:15, 09:15, 09:45 | 07:00–10:00 | today's snapshot is complete (tomorrow has load + weather for every slot) |
-| `forecast_daily` | cron-job.org; backup cron `20 8,9,10,13 * * *` | 10:20 | from 10:00 | tomorrow's forecast issued at the cutoff is stored |
-| `ingest_prices` | `10,40 11-15 * * *` | every 30 min, 12:10–17:40 | 13:00–23:59, gives up after 16:00 | tomorrow's auction prices are complete |
+| `ingest_forecasts` | cron-job.org; backup cron `15 5,6,7,8,9 * * *` | 07:15, 08:15, 09:15, 09:45, 10:15 | 07:00–10:30 | today's snapshot is complete (tomorrow has load + weather for every slot) |
+| `forecast_daily` | cron-job.org; backup cron `40 8,9,10,13 * * *` | 10:40 | from 10:30 | tomorrow's forecast issued at the cutoff is stored |
+| `ingest_prices` | cron-job.org; backup cron `10,40 11-15 * * *` | 13:15, 13:45, 14:30, 15:30 | 13:00–23:59, gives up after 16:00 | tomorrow's auction prices are complete |
 | `evaluate_daily` | after each `ingest_prices` run | – | – | the day is scored |
 | `monitor` | `10 15,16,17 * * *` | 16:10–19:10 | from 17:00 | it ran today |
 | `retrain` | `0 1,2,3 * * 0`, or dispatched by `monitor` | Sunday 02:00–05:00 | Sunday from 02:30 | this ISO week is retrained |
@@ -338,6 +338,8 @@ NOT EVALUATED / WORSE THAN BASELINE) and every job of the last 24 h that did not
 
 | Date | Workflow | Status | Problem | Fix |
 |---|---|---|---|---|
+| 2026-12-08 | ingest_forecasts | found | All four snapshots (07:15–09:45) had weather for every slot of 9 Dec but **0 of 96 load slots**: the grid operators publish the day-ahead load forecast at about 10:00, so it can never be stored before a 10:00 cutoff, while training treats it as known at 10:00 | Cutoff moved to 10:30, with a fifth snapshot at 10:15 and the forecast at 10:40 (#69). The 9 Dec forecast (price champion v3) was still stored on time |
+| 2026-12-08 | ingest_prices | missed | GitHub cron started `ingest_prices` only once in two days (01:26 at night, outside its window), so the 9 Dec auction prices were not stored and the evaluations of 6–8 Dec stayed pending | Prices ingested by hand; cron-job.org now also triggers `ingest_prices` at 13:15, 13:45, 14:30 and 15:30 (#69) |
 | 2026-12-07 | ingest_forecasts / monitor (drift) | diagnosed | Drift share 0.71 explained: 5 provider columns are empty in training too (never used), and `load_fc_mw` was 0 % live vs 100 % in training, because the 07:15 snapshot runs before tomorrow's load forecast is published and the later runs skipped | Snapshot re-fetches until tomorrow has load + weather and records its coverage; drift leaves never-used columns out (#65); cron-job.org trigger added at 09:45 |
 
 ### Before go-live (29 Nov – 6 Dec 2026)
@@ -362,10 +364,10 @@ specification and its build plan. Highlights: free stack instead of Azure (#51),
 leakage rules (#33, #35, #36), conformal calibration (#40, #41), promotion gate (#54),
 late-cron handling (#59, #61), continuous deployment (#62), monitoring and drift (#63–#65),
 alerts and triggered retraining (#66), no automated commits (#67), single README and
-usage report (#68).
+usage report (#68), cutoff 10:30 (#69).
 
 <details>
-<summary>Show all 68 decisions</summary>
+<summary>Show all 69 decisions</summary>
 
 | # | Date | Decision | Alternatives considered | Reason |
 |---|------|----------|-------------------------|--------|
@@ -437,6 +439,7 @@ usage report (#68).
 | 66 | 2026-12-07 | Step 8.3: failure alerts come from one `alerts` workflow (`workflow_run` on all workflows, conclusion failure), not a step in every workflow; rule alerts and the retrain trigger live in the monitor job. The retrain is started with `workflow_dispatch` through the GitHub API with the job's `GITHUB_TOKEN` (`actions: write`), not with a flag file. A 7-day cooldown (`monitoring.retrain_cooldown_days`) counts the last successful retrain or the last successful dispatch. The demo lowers the thresholds with manual workflow inputs that apply to one run only. One webhook payload carries `content` (Discord) and `text` (Slack). No Discord/Slack is used: without `ALERT_WEBHOOK_URL` alerts go to one GitHub issue "GridSense alerts" (comment on the open one, or a new issue; `issues: write`), which GitHub e-mails to the owner, plus GitHub's own e-mail for failed workflows; a broken alert channel never fails a job | Alert step in each workflow; flag file read by the scheduled retrain; changing the thresholds on a branch | One place for failure alerts that also covers workflows added later. The dispatch starts the retrain at once, while a flag file would wait for Sunday. Without a cooldown, a lasting alert would start a multi-hour retrain every evening. Run inputs need no restore step, so a threshold cannot be left lowered by mistake |
 | 67 | 2026-12-07 | No automated commits: the daily summary (#63) and the drift reports (#64) are deployed together as a GitHub Pages artifact (`actions/upload-pages-artifact` + `actions/deploy-pages`, Pages source "GitHub Actions"); the monitor job downloads the previous site (summary + dated reports) from the live URL at the start. `reports/daily_summary.csv` and the `gh-pages` branch are removed; the monitor needs `contents: read` only | Keep the bot commit to `main` and the `gh-pages` branch (#63, #64); commit under a personal name | The repository history and contributor list should show only human-authored commits; a bot commit every evening would add `github-actions[bot]`, and committing under a personal name would misattribute automated commits. If the live site is unreachable at the start of a run, older dated reports are not carried over (the last 30 days of the summary are recomputed from Neon anyway) |
 | 68 | 2026-12-07 | Step 8.4: (1) one `README.md` is the only document; design notes, operations guide (the step's `docs/operations.md`), production log and decision log are sections of it, and `docs/` is removed. (2) The monthly `usage` workflow stores the Neon report (database size, exact rows and size per table) in `pipeline_runs`; the monitor publishes all reports as `usage.csv` on GitHub Pages next to `daily_summary.csv` instead of adding rows to the daily summary, whose columns are per day and target. (3) The storage limit is 1 GB (`monitoring.neon_storage_limit_mb`; Neon raised the free plan from 0.5 GB) with a warning at 70 % (`storage_warn_share`): a GitHub warning annotation plus an alert | Separate files under `docs/`; usage rows inside `daily_summary.csv` | One document is easier to read and keep current; a table of a different shape in one CSV would break its readers. Limits live in the config so a plan change is a one-line edit |
+| 69 | 2026-12-08 | Forecast cutoff moved from 10:00 to **10:30** Europe/Berlin (`forecast.cutoff_local_time`): the snapshot window is 07:00-10:30 with a fifth run at 10:15, and `forecast_daily` starts at 10:40. cron-job.org also triggers `ingest_prices` (13:15, 13:45, 14:30, 15:30, with `scheduled=true`), since GitHub cron started it only once in two days. The back-filled load issue time stays D-1 10:00, so training data and the current champions are unchanged; the backtest results above were computed with the 10:00 cutoff | Keep 10:00 and drop `load_fc_mw`, then retrain; keep 10:00 and accept the train/serve gap | Measured on 8 Dec: snapshots at 07:15, 08:15, 09:15 and 09:45 had 0 of 96 load slots for the next day, which matches the EU rule (day-ahead load published by 10:00, 2 h before gate closure). The model was trained with that load forecast, so live it lacked one of its strongest inputs. 10:30 still leaves 1.5 h before the 12:00 auction, and a feature row built at 10:30 contains everything a 10:00 row did |
 
 </details>
 

@@ -120,7 +120,7 @@ def fake_snapshots(load_published: bool) -> Any:
 
 def test_ingest_forecasts_guard(engine: Engine) -> None:
     out = ingest_forecasts.fn(at(19), engine, fake_snapshots(True))
-    assert out["status"] == "skipped" and "07:00-10:00" in out["reason"]
+    assert out["status"] == "skipped" and "07:00-10:30" in out["reason"]
     out = ingest_forecasts.fn(at(8, 15), engine, fake_snapshots(True))
     assert out.get("status") is None and out["complete"] is True
     out = ingest_forecasts.fn(at(9, 15), engine, fake_snapshots(True))

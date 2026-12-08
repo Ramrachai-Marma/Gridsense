@@ -1,7 +1,7 @@
 """Ingestion flows (spec Section 14).
 
 ``ingest_forecasts`` (daily, Europe/Berlin window ``schedules.ingest_forecasts``, before the
-10:00 cutoff): snapshot the weather forecast and the provider forecasts (wind, solar, load,
+10:30 cutoff): snapshot the weather forecast and the provider forecasts (wind, solar, load,
 renewable share) that exist right now, with the real fetch time as issue time. Run every day
 from day 1: this history is what makes leakage-free training possible later.
 

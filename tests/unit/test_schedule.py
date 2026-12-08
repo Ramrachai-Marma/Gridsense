@@ -69,7 +69,7 @@ def test_ingest_forecasts_attempts_end_before_the_cutoff() -> None:
     for day in (WINTER, SUMMER):
         fires = cron_times(workflow_crons("ingest_forecasts")[0], day)
         times = [t.astimezone(local_tz()) for t in fires if in_window("ingest_forecasts", t)]
-        assert times and all(t.hour < 10 for t in times)
+        assert times and all((t.hour, t.minute) < (10, 30) for t in times)
 
 
 def test_ingest_prices_has_attempts_after_give_up_in_both_seasons() -> None:
@@ -84,11 +84,11 @@ def test_ingest_prices_has_attempts_after_give_up_in_both_seasons() -> None:
 
 
 def test_windows_follow_berlin_time_not_utc() -> None:
-    # 08:30 UTC is 09:30 in winter (inside) and 10:30 in summer (outside the snapshot window)
-    assert in_window("ingest_forecasts", datetime(2026, 12, 1, 8, 30, tzinfo=UTC))
-    assert not in_window("ingest_forecasts", datetime(2026, 7, 1, 8, 30, tzinfo=UTC))
-    assert in_window("forecast_daily", berlin(WINTER, 10, 20))
-    assert not in_window("forecast_daily", berlin(WINTER, 9, 59))
+    # 09:15 UTC is 10:15 in winter (inside) and 11:15 in summer (outside the snapshot window)
+    assert in_window("ingest_forecasts", datetime(2026, 12, 1, 9, 15, tzinfo=UTC))
+    assert not in_window("ingest_forecasts", datetime(2026, 7, 1, 9, 15, tzinfo=UTC))
+    assert in_window("forecast_daily", berlin(WINTER, 10, 40))
+    assert not in_window("forecast_daily", berlin(WINTER, 10, 29))
 
 
 def test_retrain_only_on_sunday() -> None:
@@ -109,7 +109,7 @@ def test_late_github_start_still_runs(job: str, hour: int) -> None:
 
 
 def test_snapshot_never_after_cutoff() -> None:
-    """The weather/provider snapshot is the one job that must not catch up after 10:00."""
+    """The weather/provider snapshot is the one job that must not catch up after the cutoff."""
     assert not in_window("ingest_forecasts", berlin(WINTER, 15, 24))
 
 
@@ -122,7 +122,7 @@ def test_give_up_after_four() -> None:
 def test_skip_reason_and_manual_override() -> None:
     late = RunContext(now=berlin(WINTER, 20))
     reason = skip_reason("ingest_forecasts", late)
-    assert reason is not None and "07:00-10:00" in reason and "Sun 20:00" in reason
+    assert reason is not None and "07:00-10:30" in reason and "Sun 20:00" in reason
     assert skip_reason("ingest_forecasts", RunContext(now=late.now, manual=True)) is None
     assert skip_reason("forecast_daily", late) is None
     assert late.today == WINTER

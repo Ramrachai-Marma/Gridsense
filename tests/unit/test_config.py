@@ -21,7 +21,7 @@ def test_base_yaml_values() -> None:
     s = get_settings()
     assert s.market.bzn == "DE-LU"
     assert s.market.timezone == "Europe/Berlin"
-    assert s.forecast.cutoff_local_time == time(10, 0)
+    assert s.forecast.cutoff_local_time == time(10, 30)
     assert s.forecast.quantiles == [0.1, 0.5, 0.9]
     assert s.ingestion.backfill_start == date(2022, 1, 1)
     assert s.ingestion.max_calls_per_minute == 2

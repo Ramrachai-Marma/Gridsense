@@ -97,7 +97,7 @@ def test_api_serves_latest_issue(engine: Engine, client: TestClient) -> None:
     assert r.status_code == 200
     body = r.json()
     assert body["model_version"] == "gridsense-price:2"
-    assert body["issue_time"] == "2026-11-30T10:00:00+01:00"
+    assert body["issue_time"] == "2026-11-30T10:30:00+01:00"
     assert len(body["slots"]) == 96
     assert body["slots"][0]["p50"] == 20.0 and body["slots"][-1]["p50"] is None
 

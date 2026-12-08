@@ -1,6 +1,6 @@
 """``forecast_daily``: store the D+1 forecast of both champions (spec Section 14).
 
-Runs in the window ``schedules.forecast_daily`` (from the 10:00 cutoff on). The features are
+Runs in the window ``schedules.forecast_daily`` (from the 10:30 cutoff on). The features are
 always built with ``as_of = forecast cutoff`` of the delivery day, so a late GitHub start can
 never use data published after the cutoff; a run before the cutoff does nothing. Skips if a
 complete forecast issued at the cutoff is already stored for every target (idempotent; the

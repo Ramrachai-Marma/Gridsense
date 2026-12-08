@@ -89,14 +89,14 @@ def test_local_day_of() -> None:
 @pytest.mark.parametrize(
     ("target_day", "expected_utc"),
     [
-        (date(2026, 12, 1), datetime(2026, 11, 30, 9, 0, tzinfo=UTC)),  # winter
-        (date(2026, 7, 2), datetime(2026, 7, 1, 8, 0, tzinfo=UTC)),  # summer
-        (date(2026, 3, 30), datetime(2026, 3, 29, 8, 0, tzinfo=UTC)),  # D-1 is DST day (CEST)
-        (date(2026, 3, 29), datetime(2026, 3, 28, 9, 0, tzinfo=UTC)),  # D is DST day (CET)
+        (date(2026, 12, 1), datetime(2026, 11, 30, 9, 30, tzinfo=UTC)),  # winter
+        (date(2026, 7, 2), datetime(2026, 7, 1, 8, 30, tzinfo=UTC)),  # summer
+        (date(2026, 3, 30), datetime(2026, 3, 29, 8, 30, tzinfo=UTC)),  # D-1 is DST day (CEST)
+        (date(2026, 3, 29), datetime(2026, 3, 28, 9, 30, tzinfo=UTC)),  # D is DST day (CET)
     ],
 )
 def test_forecast_cutoff(target_day: date, expected_utc: datetime) -> None:
-    """Cutoff is D-1 at 10:00 Europe/Berlin, returned in UTC."""
+    """Cutoff is D-1 at 10:30 Europe/Berlin, returned in UTC."""
     cutoff = forecast_cutoff(target_day)
     assert cutoff == expected_utc
     assert cutoff.tzinfo == UTC

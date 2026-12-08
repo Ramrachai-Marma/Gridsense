@@ -21,7 +21,7 @@ from gridsense.timeutils import forecast_cutoff
 
 
 def test_measured_actuals_are_public_after_the_lag() -> None:
-    """At the cutoff (D-1 10:00 local) only D-1 slots up to ~06:45 local are known."""
+    """At the cutoff (D-1 10:30 local) only D-1 slots up to ~07:15 local are known."""
     d = date(2026, 6, 16)
     idx = pd.DatetimeIndex(np.concatenate([day_index(d - timedelta(1)), day_index(d)]))
     data = actuals_with_availability(pd.Series(50.0, index=idx))
@@ -29,7 +29,7 @@ def test_measured_actuals_are_public_after_the_lag() -> None:
     assert (data["available_at"] - data.index == pd.Timedelta(minutes=lag)).all()
     known = known_at(data, forecast_cutoff(d))
     last_known = known.index.max().tz_convert("Europe/Berlin")
-    assert last_known.date() == d - timedelta(days=1) and last_known.hour == 6  # 10:00 - 3h15
+    assert last_known.date() == d - timedelta(days=1) and last_known.hour == 7  # 10:30 - 3h15
     assert (known["delivery_date"] < d).all()
 
 

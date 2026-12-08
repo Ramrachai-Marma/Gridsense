@@ -6,8 +6,8 @@ name: forecast_daily
 
 on:
   schedule:
-    # Berlin from 10:20 on (cutoff 10:00) plus later retries; as_of is always the cutoff
-    - cron: "20 8,9,10,13 * * *"
+    # Berlin from 10:40 on (cutoff 10:30) plus later retries; as_of is always the cutoff
+    - cron: "40 8,9,10,13 * * *"
   workflow_dispatch:
     inputs:
       force:
