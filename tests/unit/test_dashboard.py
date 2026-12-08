@@ -137,7 +137,7 @@ def test_performance_page_live_with_monitoring_badge() -> None:
 def test_model_page() -> None:
     at = run_page("model_page")
     values = [m.value for m in at.metric]
-    assert "gridsense-price:7" in values
+    assert "v7" in values
     assert any("no ren_share champion" in i.value for i in at.info)
     assert len(at.dataframe) == 1  # pipeline runs
     assert any("drift.html" in m.value for m in at.markdown)
@@ -163,6 +163,14 @@ def test_default_plan_window() -> None:
     assert end.isoformat() == "2026-12-01T07:00:00+01:00"
     late, _ = dashboard.default_plan(datetime(2026, 11, 30, 20, 5, tzinfo=tz))
     assert late.isoformat() == "2026-11-30T20:15:00+01:00"
+
+
+def test_every_model_input_has_a_readable_label() -> None:
+    from gridsense.features.build import FEATURE_COLUMNS, MISSING_FLAGS
+
+    missing = [f for f in FEATURE_COLUMNS if f not in MISSING_FLAGS
+               and f not in dashboard.FEATURE_LABELS]  # fmt: skip
+    assert not missing
 
 
 def test_short_version() -> None:

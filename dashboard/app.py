@@ -48,6 +48,26 @@ FORECAST_INTRO = (
     "expected value (P50); the shaded band is the range the actual value should fall into "
     "80 % of the time (P10–P90)."
 )
+PRODUCTION_LOG = "https://github.com/Ramrachai-Marma/Gridsense#production-log"
+FEATURE_LABELS = {
+    "slot_of_day": "Time of day (15-min slot)", "hour_local": "Hour of day",
+    "quarter": "Quarter of the hour", "dow": "Day of week", "is_weekend": "Weekend",
+    "month": "Month", "is_holiday_de": "Public holiday", "is_bridge_day": "Bridge day",
+    "price_lag_1d": "Price, same slot yesterday", "price_lag_7d": "Price, same slot last week",
+    "price_mean_7d_slot": "Price, 7-day average of the slot",
+    "price_mean_1d": "Yesterday's average price", "price_std_1d": "Yesterday's price volatility",
+    "price_min_1d": "Yesterday's lowest price", "price_max_1d": "Yesterday's highest price",
+    "is_upsampled_history": "Hourly price history (before Oct 2025)",
+    "wind_fc_mw": "Wind power forecast (grid operators)",
+    "solar_fc_mw": "Solar power forecast (grid operators)",
+    "load_fc_mw": "Electricity demand forecast (grid operators)",
+    "residual_load_fc": "Residual load forecast",
+    "ren_share_fc_provider": "Provider renewable share",
+    "wind_speed_100m_fc": "Wind speed at 100 m (weather forecast)",
+    "radiation_fc": "Solar radiation (weather forecast)",
+    "temp_fc": "Temperature (weather forecast)", "cloud_fc": "Cloud cover (weather forecast)",
+    "wind_fc_change_1d": "Wind forecast vs. yesterday's actual",
+}  # fmt: skip
 CHART_CONFIG = {"scrollZoom": False, "displaylogo": False, "displayModeBar": False}
 BLUE, BLUE_BAND, GREEN, GREEN_BAND, HIGHLIGHT = (
     "#1f6feb", "rgba(31,111,235,0.18)", "#1a7f37", "rgba(26,127,55,0.18)", "rgba(255,193,7,0.25)"
@@ -388,16 +408,19 @@ def plan_page(client: Api | None = None) -> None:
     st.success(f"Start at **{pd.Timestamp(rec['recommended_start']):%a %H:%M}**, finished by "
                f"{pd.Timestamp(rec['recommended_end']):%a %H:%M}")  # fmt: skip
     cols = st.columns(4)
-    cols[0].metric("Expected cost", f"€{rec['expected_cost_eur']:.2f}")
+    neutral_metric(cols[0], "Expected cost", f"€{rec['expected_cost_eur']:.2f}",
+                   "at the expected price (P50)" if risk == "p50"
+                   else "at the cautious price (P90)")  # fmt: skip
     pct = rec["expected_saving_pct"]
-    cols[1].metric("Saving vs. starting now", f"€{rec['expected_saving_eur']:.2f}",
-                   f"{pct:.1f} %" if pct is not None else None)  # fmt: skip
+    neutral_metric(cols[1], "Saving vs. starting now", f"€{rec['expected_saving_eur']:.2f}",
+                   f"{pct:.1f} % cheaper" if pct is not None else None)  # fmt: skip
     cost_range = rec["cost_range_p10_p90_eur"]
-    cols[2].metric(
-        "Cost range P10–P90", f"€{cost_range[0]:.2f} – €{cost_range[1]:.2f}" if cost_range else "—"
-    )
+    neutral_metric(cols[2], "Cost range P10–P90",
+                   f"€{cost_range[0]:.2f} – €{cost_range[1]:.2f}" if cost_range else "—",
+                   "80 % of outcomes")  # fmt: skip
     share = rec["mean_renewable_share_pct"]
-    cols[3].metric("Renewable share", f"{share:.1f} %" if share is not None else "—")
+    neutral_metric(cols[3], "Renewable share", f"{share:.1f} %" if share is not None else "—",
+                   "average during the run")  # fmt: skip
     st.caption(f"Cost if started at {start:%a %H:%M}: €{rec['cost_if_start_now_eur']:.2f} · "
                f"{rec['n_slots']} slots of 15 min · {rec['known_price_slots']} of them at "
                f"published prices · model `{rec['model_version']}`")  # fmt: skip
@@ -427,20 +450,34 @@ def monitor_status(monitor: dict[str, Any], unit: str) -> None:
         st.error(f"Monitoring: **ALERT**, degraded for {streak} days in a row. {rule}.")
     else:
         st.info("Monitoring: no data yet (no evaluated days or no backtest MAE).")
+    if state in ("degraded", "alert"):
+        st.caption("An alert starts an automatic retraining (at most once every 7 days); the new "
+                   "model replaces the current one only if it beats it on the same days. Causes "
+                   "and fixes of every incident are in the "
+                   f"[production log]({PRODUCTION_LOG}).")  # fmt: skip
 
 
 def performance_page(client: Api | None = None) -> None:
     """Page 3: daily MAE vs. baseline, coverage over time, cumulative simulated saving."""
     client = client or api()
     st.title("Model performance")
-    c1, c2 = st.columns(2)
+    st.markdown("How accurate the forecasts are. Every evening each delivered day is scored "
+                "against the real auction prices and measured renewable share, and compared with "
+                "a simple baseline: the same 15-minute slot one week earlier.")  # fmt: skip
+    c1, c2, c3 = st.columns([2, 2, 3])
     target = c1.selectbox("Target", ["price", "ren_share"],
                           format_func=lambda t: {"price": "Price",
                                                  "ren_share": "Renewable share"}[t])  # fmt: skip
-    days = c2.slider("Days", 7, 180, 90)
+    source = c2.radio("Data", ["live", "backtest"], horizontal=True,
+                      format_func=lambda s: {"live": "Live",
+                                             "backtest": "Backtest (180 days)"}[s],
+                      help="Live: forecasts made every morning and scored once the real values "
+                      "are known. Backtest: the champion replayed over the last 180 days with "
+                      "only the data available at each day's cutoff.")  # fmt: skip
+    days = c3.slider("Days", 7, 180, 90)
     try:
-        data = client.metrics(days, target, "live")
-        if not data["days"]:
+        data = client.metrics(days, target, source)
+        if not data["days"] and source == "live":
             data = client.metrics(days, target, "backtest")
             st.info("No live evaluations stored yet (the daily evaluation flow fills them). "
                     "Showing the champion's walk-forward backtest instead: every day was "
@@ -456,16 +493,23 @@ def performance_page(client: Api | None = None) -> None:
         return
     df["delivery_date"] = pd.to_datetime(df["delivery_date"])
     unit = "EUR/MWh" if target == "price" else "points"
-    monitor = data.get("monitoring")
+    if data["source"] == "live":
+        st.caption(f"Live evaluation since {df['delivery_date'].min():%d %b %Y}. The first days "
+                   "include incidents from before go-live, see the "
+                   f"[production log]({PRODUCTION_LOG}).")  # fmt: skip
+    monitor = data.get("monitoring") if data["source"] == "live" else None
     if monitor:
         monitor_status(monitor, unit)
     cols = st.columns(4)
-    cols[0].metric("MAE", f"{df['mae'].mean():.2f} {unit}")
-    cols[1].metric("Baseline MAE", f"{df['baseline_mae'].mean():.2f} {unit}",
-                   help="seasonal naive: same slot one week earlier")  # fmt: skip
-    cols[2].metric("Skill", f"{1 - df['mae'].mean() / df['baseline_mae'].mean():.2f}")
-    cols[3].metric("Coverage P10–P90", f"{df['coverage_p10_p90'].mean():.1%}", "target 80 %",
-                   delta_color="off")  # fmt: skip
+    neutral_metric(cols[0], f"MAE ({unit})", f"{df['mae'].mean():.2f}", "average absolute error",
+                   help="Mean absolute error of the expected value (P50) over the "
+                   "shown days.")  # fmt: skip
+    neutral_metric(cols[1], f"Baseline MAE ({unit})", f"{df['baseline_mae'].mean():.2f}",
+                   "same slot last week")  # fmt: skip
+    neutral_metric(cols[2], "Skill", f"{1 - df['mae'].mean() / df['baseline_mae'].mean():.2f}",
+                   "1 = perfect · 0 = baseline")  # fmt: skip
+    neutral_metric(cols[3], "Coverage P10–P90", f"{df['coverage_p10_p90'].mean():.1%}",
+                   "target 80 %")  # fmt: skip
 
     mae = go.Figure()
     mae.add_trace(go.Scatter(x=df["delivery_date"], y=df["mae"], name="GridSense",
@@ -509,7 +553,9 @@ def performance_page(client: Api | None = None) -> None:
         show_chart(fig)
         st.caption(f"€{saving.iloc[-1]:.2f} over {len(df)} days "
                    f"(€{df['saving_eur'].mean():.2f} per charge)")  # fmt: skip
-    st.caption(f"Source: {data['source']} · model `{df['model_version'].iloc[-1]}`")
+    source_label = {"live": "live daily evaluations", "backtest": "walk-forward backtest"}
+    st.caption(f"Source: {source_label.get(data['source'], data['source'])} · model "
+               f"{short_version(df['model_version'].iloc[-1])}")  # fmt: skip
     footer()
 
 
@@ -520,11 +566,12 @@ def drift_section(drift: dict[str, Any] | None, link: str | None) -> None:
         st.markdown(f"**Last drift report:** [open]({link})" if link else none_yet)
         return
     cols = st.columns(3)
-    cols[0].metric("Drifted features", f"{drift['n_drifted']} / {drift['n_columns']}")
-    cols[1].metric("Drift share", f"{drift['drift_share']:.0%}",
-                   f"retrain at ≥ {drift['threshold']:.0%}", delta_color="off")  # fmt: skip
+    neutral_metric(cols[0], "Drifted features", f"{drift['n_drifted']} / {drift['n_columns']}",
+                   "live inputs vs. training data")  # fmt: skip
+    neutral_metric(cols[1], "Drift share", f"{drift['drift_share']:.0%}",
+                   f"retrain at ≥ {drift['threshold']:.0%}")  # fmt: skip
     checked = pd.Timestamp(drift["checked_at"]).tz_convert(TZ)
-    cols[2].metric("Checked", f"{checked:%Y-%m-%d %H:%M}")
+    neutral_metric(cols[2], "Checked", f"{checked:%Y-%m-%d %H:%M}", "every evening")
     if drift["retrain_suggested"]:
         st.warning("Drift share at or above the threshold: retraining is suggested.")
     if drift.get("empty_columns"):
@@ -552,6 +599,8 @@ def model_page(client: Api | None = None) -> None:
     """Page 4: champion info, SHAP drivers, drift report, pipeline status, data attribution."""
     client = client or api()
     st.title("Model & data")
+    st.markdown("The models currently in production, what drives their forecasts, and the "
+                "health of the daily data pipelines.")  # fmt: skip
     drift_status: dict[str, Any] | None = None
     for target, label in (("price", "Price model"), ("ren_share", "Renewable-share model")):
         st.subheader(label)
@@ -563,16 +612,27 @@ def model_page(client: Api | None = None) -> None:
         drift_status = drift_status or info.get("drift")
         m = info["backtest_metrics"]
         cols = st.columns(4)
-        cols[0].metric("Champion", info["model_version"])
-        cols[1].metric("Trained", f"{pd.Timestamp(info['trained_at']).tz_convert(TZ):%Y-%m-%d}")
-        cols[2].metric("Backtest MAE", f"{m.get('mae', float('nan')):.2f}")
-        cols[3].metric("Coverage P10–P90", f"{m.get('coverage_p10_p90', float('nan')):.1%}")
+        name, _, _ = info["model_version"].rpartition(":")
+        neutral_metric(cols[0], "Model in production", short_version(info["model_version"]),
+                       name or None)  # fmt: skip
+        neutral_metric(cols[1], "Trained",
+                       f"{pd.Timestamp(info['trained_at']).tz_convert(TZ):%Y-%m-%d}",
+                       "retrained weekly")  # fmt: skip
+        neutral_metric(cols[2], "Backtest MAE", f"{m.get('mae', float('nan')):.2f}",
+                       "180-day walk-forward")  # fmt: skip
+        coverage = m.get("coverage_p10_p90", float("nan"))
+        neutral_metric(cols[3], "Coverage P10–P90", f"{coverage:.1%}",
+                       "target 80 %")  # fmt: skip
         drivers = pd.DataFrame(info["top_drivers"])
         if len(drivers):
             drivers = drivers.iloc[::-1]
-            fig = go.Figure(go.Bar(x=drivers["mean_abs_shap"], y=drivers["feature"],
-                                   orientation="h", marker_color=BLUE))  # fmt: skip
-            fig.update_layout(title="Top drivers (mean |SHAP| of the P50 model)", height=330,
+            labels = [FEATURE_LABELS.get(f, f) for f in drivers["feature"]]
+            fig = go.Figure(go.Bar(x=drivers["mean_abs_shap"], y=labels, orientation="h",
+                                   marker_color=BLUE, customdata=drivers["feature"],
+                                   hovertemplate="%{y}<br>`%{customdata}`: %{x:.2f}"
+                                   "<extra></extra>"))  # fmt: skip
+            fig.update_layout(title="What drives the forecast (top 10 inputs, mean |SHAP|)",
+                              height=360, xaxis_title="average impact on the forecast",
                               margin={"l": 10, "r": 10, "t": 50, "b": 10})  # fmt: skip
             show_chart(fig)
         with st.expander(f"Details: {len(info['features'])} features, lineage"):
@@ -586,6 +646,8 @@ def model_page(client: Api | None = None) -> None:
                        f"MLflow run `{info['run_id']}`")  # fmt: skip
 
     st.subheader("Pipelines")
+    st.caption("Latest run of every scheduled job (Europe/Berlin time). \"skipped\" is normal: a "
+               "job that already did its work for the day skips the extra runs.")  # fmt: skip
     try:
         health = client.health()
     except ApiError as err:
@@ -597,8 +659,8 @@ def model_page(client: Api | None = None) -> None:
         for col in ("started_at", "finished_at"):
             runs[col] = pd.to_datetime(runs[col], utc=True).dt.tz_convert(TZ).dt.strftime(
                 "%Y-%m-%d %H:%M")  # fmt: skip
-        table = runs.rename(columns={"flow_name": "flow", "started_at": "started",
-                                     "finished_at": "finished"})  # fmt: skip
+        table = runs.rename(columns={"flow_name": "Job", "started_at": "Started",
+                                     "finished_at": "Finished"})  # fmt: skip
         st.dataframe(table.style.map(status_style, subset=["status"]),
                      hide_index=True, width="stretch")  # fmt: skip
     else:
