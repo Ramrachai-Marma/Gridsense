@@ -19,7 +19,7 @@ from playwright.sync_api import Page, sync_playwright
 
 URL = "https://gridsense-forecast.streamlit.app"
 WAKE_BUTTON = "get this app back up"
-RENDERED_HEADING = "Tomorrow"  # title of the dashboard's start page
+RENDERED_HEADING = "Day-ahead forecast"  # title of the dashboard's start page
 TIMEOUT_S = 240
 
 

@@ -41,6 +41,14 @@ HOSTING_NOTE = (
     "load can take up to a minute."
 )
 WAKING = "Waking up the API, this can take up to a minute…"
+FORECAST_TITLE = "Day-ahead forecast"
+FORECAST_INTRO = (
+    "Every morning GridSense forecasts tomorrow's electricity price and renewable share for "
+    "each 15-minute slot, before the day-ahead auction sets the real prices. The line is the "
+    "expected value (P50); the shaded band is the range the actual value should fall into "
+    "80 % of the time (P10–P90)."
+)
+CHART_CONFIG = {"scrollZoom": False, "displaylogo": False, "displayModeBar": False}
 BLUE, BLUE_BAND, GREEN, GREEN_BAND, HIGHLIGHT = (
     "#1f6feb", "rgba(31,111,235,0.18)", "#1a7f37", "rgba(26,127,55,0.18)", "rgba(255,193,7,0.25)"
 )  # fmt: skip
@@ -201,10 +209,11 @@ def band_figure(
     fig.add_trace(go.Scatter(x=x, y=df["p90"], mode="lines", line={"width": 0},
                              hoverinfo="skip", showlegend=False))  # fmt: skip
     fig.add_trace(go.Scatter(x=x, y=df["p10"], mode="lines", line={"width": 0}, fill="tonexty",
-                             fillcolor=band, name="P10-P90", hoverinfo="skip"))  # fmt: skip
+                             fillcolor=band, name="80 % range (P10–P90)",
+                             hoverinfo="skip"))  # fmt: skip
     fig.add_trace(go.Scatter(
         x=x, y=df["p50"], mode="lines", line={"color": line, "width": 2.5, "shape": "hv"},
-        name="P50", customdata=df[["p10", "p90"]].to_numpy(),
+        name="Forecast (P50)", customdata=df[["p10", "p90"]].to_numpy(),
         hovertemplate="%{x|%H:%M}  P50 %{y:.1f}<br>P10 %{customdata[0]:.1f} · "
         "P90 %{customdata[1]:.1f}<extra></extra>",
     ))  # fmt: skip
@@ -238,12 +247,34 @@ def show_error(err: ApiError) -> None:
 # ------------------------------------------------------------------------------------ pages
 
 
+def short_version(model_version: str) -> str:
+    """'gridsense-price:3' -> 'v3' (anything else unchanged)."""
+    _, sep, number = model_version.rpartition(":")
+    return f"v{number}" if sep and number.isdigit() else model_version
+
+
+def neutral_metric(col: Any, label: str, value: str, note: str | None = None,
+                   help: str | None = None) -> None:  # fmt: skip
+    """KPI card with a grey sub-line (no up/down arrow: these are not changes)."""
+    col.metric(label, value, note, delta_color="off", delta_arrow="off", help=help, border=True)
+
+
+def show_chart(fig: go.Figure) -> None:
+    """Plotly chart without scroll/drag zoom (a page scroll must not zoom the chart)."""
+    fig.update_layout(dragmode=False)
+    st.plotly_chart(fig, width="stretch", config=CHART_CONFIG)
+
+
 def tomorrow_page(client: Api | None = None) -> None:
-    """Page 1: tomorrow's price and renewable share, cheapest 4-hour window, model version."""
+    """Page 1: day-ahead price and renewable share, cheapest 4-hour window, model version."""
     client = client or api()
-    st.title("Tomorrow")
+    st.title(FORECAST_TITLE)
+    subtitle = st.empty()
+    st.markdown(FORECAST_INTRO)
     default = datetime.now(TZ).date() + timedelta(days=1)
-    day = st.date_input("Delivery day", value=default, format="YYYY-MM-DD")
+    day = st.date_input("Delivery day", value=default, format="YYYY-MM-DD",
+                        help="The day the electricity is delivered. Its prices are set by "
+                        "the day-ahead auction at 12:00 on the day before.")  # fmt: skip
     try:
         price = client.forecast(day, "price")
     except ApiError as err:
@@ -259,33 +290,40 @@ def tomorrow_page(client: Api | None = None) -> None:
     except ApiError as err:
         st.warning(f"Cheapest window not available: {err.detail}")
 
+    p50 = prices["p50"]
     cols = st.columns(4)
-    cols[0].metric("Average price", f"{prices['p50'].mean():.1f} €/MWh")
-    cols[1].metric("Lowest slot", f"{prices['p50'].min():.1f} €/MWh",
-                   help=f"at {fmt_time(prices['p50'].idxmin())}")  # fmt: skip
-    cols[2].metric("Highest slot", f"{prices['p50'].max():.1f} €/MWh",
-                   help=f"at {fmt_time(prices['p50'].idxmax())}")  # fmt: skip
-    if cheapest is not None:
+    neutral_metric(cols[0], "Average price", f"{p50.mean():.1f} €/MWh", "expected (P50)")
+    neutral_metric(cols[1], "Lowest 15-min slot", f"{p50.min():.1f} €/MWh",
+                   f"at {fmt_time(p50.idxmin())}")  # fmt: skip
+    neutral_metric(cols[2], "Highest 15-min slot", f"{p50.max():.1f} €/MWh",
+                   f"at {fmt_time(p50.idxmax())}")  # fmt: skip
+    if cheapest is not None and window is not None:
         avg = cheapest["expected_cost_eur"] * 1000 / WINDOW_HOURS  # 1 kW -> EUR/MWh
-        cols[3].metric(f"Cheapest {WINDOW_HOURS} h",
-                       f"{fmt_time(window[0])}–{fmt_time(window[1])}",  # type: ignore[index]
-                       f"{avg:.1f} €/MWh on average", delta_color="off")  # fmt: skip
+        below = 1 - avg / p50.mean() if p50.mean() > 0 else None
+        note = f"avg {avg:.1f} €/MWh" + (f" · {below:.0%} below the day" if below else "")
+        neutral_metric(cols[3], f"Cheapest {WINDOW_HOURS}-hour window",
+                       f"{fmt_time(window[0])}–{fmt_time(window[1])}", note,
+                       help="Best time to run a flexible load such as charging an electric "
+                       "car. Plan your own load on the next page.")  # fmt: skip
 
-    st.plotly_chart(band_figure(prices, f"Day-ahead price DE-LU, {day:%a %d %b %Y}",
-                                price["unit"], BLUE, BLUE_BAND, window),
-                    width="stretch")  # fmt: skip
+    show_chart(band_figure(prices, f"Electricity price · {day:%a %d %b %Y}", price["unit"],
+                           BLUE, BLUE_BAND, window))  # fmt: skip
     try:
         share = client.forecast(day, "ren_share")
-        st.plotly_chart(band_figure(slots_frame(share), "Renewable share of load", "%",
-                                    GREEN, GREEN_BAND, window),
-                        width="stretch")  # fmt: skip
-        share_version = share["model_version"]
+        fig = band_figure(slots_frame(share), "Renewable share of electricity demand", "%",
+                          GREEN, GREEN_BAND, window)  # fmt: skip
+        fig.update_yaxes(range=[0, 105])
+        show_chart(fig)
+        share_version = short_version(share["model_version"])
     except ApiError as err:
         show_error(err)
         share_version = "—"
     issued = pd.Timestamp(price["issue_time"]).tz_convert(TZ)
-    st.caption(f"Last updated {issued:%Y-%m-%d %H:%M} (forecast cutoff) · price model "
-               f"`{price['model_version']}` · renewable-share model `{share_version}`")  # fmt: skip
+    subtitle.caption(
+        f"Germany/Luxembourg bidding zone · delivery day **{day:%A %d %B %Y}** · "
+        f"issued {issued:%a %d %b, %H:%M}, before the 12:00 auction · price model "
+        f"{short_version(price['model_version'])} · renewable-share model {share_version}"
+    )
     footer()
 
 
@@ -371,7 +409,7 @@ def plan_page(client: Api | None = None) -> None:
         fig.update_xaxes(tickformat="%a %H:%M")
         fig.layout.shapes[0].update(fillcolor="rgba(26,127,55,0.25)")
         fig.layout.annotations[0].update(text="recommended")
-        st.plotly_chart(fig, width="stretch")
+        show_chart(fig)
     footer()
 
 
@@ -394,7 +432,7 @@ def monitor_status(monitor: dict[str, Any], unit: str) -> None:
 def performance_page(client: Api | None = None) -> None:
     """Page 3: daily MAE vs. baseline, coverage over time, cumulative simulated saving."""
     client = client or api()
-    st.title("Performance")
+    st.title("Model performance")
     c1, c2 = st.columns(2)
     target = c1.selectbox("Target", ["price", "ren_share"],
                           format_func=lambda t: {"price": "Price",
@@ -445,7 +483,7 @@ def performance_page(client: Api | None = None) -> None:
                                       f"(backtest × {monitor['alert_ratio']:g})")  # fmt: skip
     mae.update_layout(title="Daily MAE", yaxis_title=unit, height=320, hovermode="x unified",
                       margin={"l": 10, "r": 10, "t": 50, "b": 10})  # fmt: skip
-    st.plotly_chart(mae, width="stretch")
+    show_chart(mae)
 
     cov = go.Figure()
     rolling = df["coverage_p10_p90"].rolling(7, min_periods=1).mean()
@@ -457,7 +495,7 @@ def performance_page(client: Api | None = None) -> None:
     cov.update_layout(title="Share of actuals inside P10–P90", yaxis_tickformat=".0%",
                       height=320, hovermode="x unified",
                       margin={"l": 10, "r": 10, "t": 50, "b": 10})  # fmt: skip
-    st.plotly_chart(cov, width="stretch")
+    show_chart(cov)
 
     if "saving_eur" in df and df["saving_eur"].notna().any():
         saving = df["saving_eur"].fillna(0).cumsum()
@@ -468,7 +506,7 @@ def performance_page(client: Api | None = None) -> None:
                           "(18:00–07:00) at the recommended time vs. starting at 18:00",
                           yaxis_title="EUR", height=320,
                           margin={"l": 10, "r": 10, "t": 50, "b": 10})  # fmt: skip
-        st.plotly_chart(fig, width="stretch")
+        show_chart(fig)
         st.caption(f"€{saving.iloc[-1]:.2f} over {len(df)} days "
                    f"(€{df['saving_eur'].mean():.2f} per charge)")  # fmt: skip
     st.caption(f"Source: {data['source']} · model `{df['model_version'].iloc[-1]}`")
@@ -536,7 +574,7 @@ def model_page(client: Api | None = None) -> None:
                                    orientation="h", marker_color=BLUE))  # fmt: skip
             fig.update_layout(title="Top drivers (mean |SHAP| of the P50 model)", height=330,
                               margin={"l": 10, "r": 10, "t": 50, "b": 10})  # fmt: skip
-            st.plotly_chart(fig, width="stretch")
+            show_chart(fig)
         with st.expander(f"Details: {len(info['features'])} features, lineage"):
             st.write(
                 f"Training data {info['train_window'][0]} to {info['train_window'][1]}; "
@@ -582,9 +620,9 @@ def main() -> None:
     """Page router."""
     st.set_page_config(page_title="GridSense", page_icon=":material/bolt:", layout="wide")
     pages = [
-        st.Page(tomorrow_page, title="Tomorrow", icon=":material/show_chart:", default=True),
+        st.Page(tomorrow_page, title=FORECAST_TITLE, icon=":material/show_chart:", default=True),
         st.Page(plan_page, title="Plan a load", icon=":material/schedule:"),
-        st.Page(performance_page, title="Performance", icon=":material/monitoring:"),
+        st.Page(performance_page, title="Model performance", icon=":material/monitoring:"),
         st.Page(model_page, title="Model & data", icon=":material/database:"),
     ]
     st.navigation(pages).run()

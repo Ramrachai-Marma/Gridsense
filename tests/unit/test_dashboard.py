@@ -64,12 +64,20 @@ def captions(at: AppTest) -> str:
 
 def test_tomorrow_page() -> None:
     at = run_page("tomorrow_page")
-    assert at.title[0].value == "Tomorrow"
+    assert at.title[0].value == "Day-ahead forecast"
     labels = [m.label for m in at.metric]
-    assert labels == ["Average price", "Lowest slot", "Highest slot", "Cheapest 4 h"]
+    assert labels == [
+        "Average price",
+        "Lowest 15-min slot",
+        "Highest 15-min slot",
+        "Cheapest 4-hour window",
+    ]
     assert at.metric[3].value == "00:00–04:00"  # the fake curve rises over the day
     assert len(at.get("plotly_chart")) == 2
-    assert "gridsense-price:7" in captions(at) and "Last updated 2026-11-30 10:00" in captions(at)
+    assert "price model v7" in captions(at) and "issued Mon 30 Nov, 10:00" in captions(at)
+    assert "before the 12:00 auction" in captions(at)
+    assert all(m.delta is None or "at " in m.delta or "avg" in m.delta or "P50" in m.delta
+               for m in at.metric)  # fmt: skip
     assert "SMARD.de" in captions(at) and "Open-Meteo" in captions(at)
 
 
@@ -155,6 +163,11 @@ def test_default_plan_window() -> None:
     assert end.isoformat() == "2026-12-01T07:00:00+01:00"
     late, _ = dashboard.default_plan(datetime(2026, 11, 30, 20, 5, tzinfo=tz))
     assert late.isoformat() == "2026-11-30T20:15:00+01:00"
+
+
+def test_short_version() -> None:
+    assert dashboard.short_version("gridsense-price:3") == "v3"
+    assert dashboard.short_version("published day-ahead prices") == "published day-ahead prices"
 
 
 def test_cheapest_window_request_is_dst_aware() -> None:
