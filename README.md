@@ -70,7 +70,7 @@ always at [`/api/v1/model`](https://gridsense-api-du5t.onrender.com/docs).
   That is **2.83 EUR (31 %) saved per day, or 96 % of the saving a perfect forecast would
   reach** (all costs at actual prices).
 - **Honest benchmark:** the renewable-share model does not beat the grid operators' own
-  forecast. That forecast is published at 18:00, eight hours after the GridSense cutoff, so it
+  forecast. That forecast is published at 18:00, hours after the GridSense cutoff, so it
   knows more. It is kept as the reference.
 - **In production:** the first live weeks and every incident are tracked in the
   [production log](#production-log). The daily scores are at
@@ -132,8 +132,8 @@ Everything runs on free tiers. Azure Container Apps stays the documented product
 
 - All timestamps are stored in UTC. Europe/Berlin only defines the delivery day, which has 92,
   96 or 100 slots (daylight saving). Slots are always derived from the day, never assumed.
-- **Forecast cutoff: D-1 10:30 Europe/Berlin** (10:00 until 8 Dec 2026, decision #69). A feature may only use data published, or
-  forecasts issued, at or before the cutoff. Every feature row carries the latest publication
+- **Forecast cutoff: D-1 10:30 Europe/Berlin** (decision #69). A feature may only use data
+  published, or forecasts issued, at or before the cutoff. Every feature row carries the latest publication
   time of its inputs (`input_max_time_utc`), and a mandatory test fails if it lies after the
   cutoff.
 - Every external forecast is stored with its `issue_time_utc`, so training uses exactly what was
@@ -216,7 +216,7 @@ morning jobs, the price ingestion and the monitor on time. Berlin is UTC+1 in wi
 |---|---|---|---|---|
 | `ingest_forecasts` | cron-job.org; backup cron `15 5,6,7,8,9 * * *` | 07:15, 08:15, 09:15, 09:45, 10:15 | 07:00–10:30 | today's snapshot is complete (tomorrow has load + weather for every slot) |
 | `forecast_daily` | cron-job.org; backup cron `40 8,9,10,13 * * *` | 10:40 | from 10:30 | tomorrow's forecast issued at the cutoff is stored |
-| `ingest_prices` | cron-job.org; backup cron `10,40 11-15 * * *` | 13:15, 13:45, 14:30, 15:30 | 13:00–23:59, gives up after 16:00 | tomorrow's auction prices are complete |
+| `ingest_prices` | cron-job.org; backup cron `10,40 11-15 * * *` | every 30 min, 13:15–15:45 | 13:00–23:59, gives up after 16:00 | tomorrow's auction prices are complete |
 | `evaluate_daily` | after each `ingest_prices` run | – | – | the day is scored |
 | `monitor` | cron-job.org; backup cron `10 15,16,17 * * *` | 16:10–19:10 | from 17:00 | it ran today |
 | `retrain` | `0 1,2,3 * * 0`, or dispatched by `monitor` | Sunday 02:00–05:00 | Sunday from 02:30 | this ISO week is retrained |
@@ -227,7 +227,12 @@ morning jobs, the price ingestion and the monitor on time. Berlin is UTC+1 in wi
 | `keep_awake` | `17 */2 * * *` | every 2 hours | – | the dashboard rendered in a headless browser |
 | API ping | cron-job.org, GET `/openapi.json` | every 10 min | – | – |
 
-### Run a job by hand
+### Runbook
+
+<details>
+<summary>Show manual runs, rollback, restarts, free-tier limits and secrets</summary>
+
+#### Run a job by hand
 
 - **GitHub:** Actions → *workflow* → **Run workflow**. A manual run ignores the time window;
   tick **force** to redo work that is already done. `monitor` also accepts `alert_ratio` and
@@ -236,7 +241,7 @@ morning jobs, the price ingestion and the monitor on time. Berlin is UTC+1 in wi
   `make flow FLOW=ingest|forecast|prices|evaluate|monitor|retrain [FORCE=1]`, or
   `uv run python -m flows.usage --manual`.
 
-### Roll back a model
+#### Roll back a model
 
 1. Find the version to restore in the DagsHub model registry (`gridsense-price` or
    `gridsense-renshare`).
@@ -245,7 +250,7 @@ morning jobs, the price ingestion and the monitor on time. Berlin is UTC+1 in wi
 3. The next `forecast_daily` uses the restored champion. `GET /api/v1/model` shows the active
    version.
 
-### Restart a sleeping or stuck service
+#### Restart a sleeping or stuck service
 
 | Service | Symptom | Action |
 |---|---|---|
@@ -254,11 +259,11 @@ morning jobs, the price ingestion and the monitor on time. Berlin is UTC+1 in wi
 | Database (Neon) | first query takes a few seconds | Normal: Neon scales to zero after 5 minutes idle and wakes up on the next connection. |
 | Scheduled jobs | GitHub disabled the cron after 60 days without activity | Actions → *workflow* → **Enable workflow**. The cron-job.org triggers keep the morning jobs running anyway. |
 
-### Free-tier limits and how to check them
+#### Free-tier limits and how to check them
 
 | Service | Free limit | Current use | How to check |
 |---|---|---|---|
-| Neon Postgres | 1 GB storage per project, 100 CU-hours a month | 567 MB at go-live, then almost flat: unread weather snapshots are pruned daily (#70) | the monthly `usage` job ([usage.csv](https://ramrachai-marma.github.io/Gridsense/usage.csv)) warns at 70 %; Neon console → Project → **Monitoring** shows compute hours |
+| Neon Postgres | 1 GB storage per project, 100 CU-hours a month | 567 MB at launch, then almost flat: unread weather snapshots are pruned daily (#70) | the monthly `usage` job ([usage.csv](https://ramrachai-marma.github.io/Gridsense/usage.csv)) warns at 70 %; Neon console → Project → **Monitoring** shows compute hours |
 | DagsHub | MLflow + DVC storage (about 20 GB on the free plan) | MLflow runs and DVC snapshots | DagsHub repository → **Settings → Storage** |
 | Render | 750 instance hours a month; sleeps after 15 min idle | one web service kept awake: ~744 hours a month | Render dashboard → **Billing → Usage** |
 | GitHub Actions | unlimited minutes for public repositories | all workflows | Actions → **Usage metrics** |
@@ -271,7 +276,7 @@ morning jobs, the price ingestion and the monitor on time. Berlin is UTC+1 in wi
 - Run `VACUUM FULL weather_forecast` once from the Neon SQL editor to give the space back.
 - Or shorten what is kept in Neon. The full history stays in the DVC snapshots.
 
-### Secrets
+#### Secrets
 
 Values only live in GitHub Actions secrets, Render, Streamlit and cron-job.org, and are never
 committed.
@@ -284,6 +289,8 @@ committed.
 | `GRIDSENSE_API_KEY` | Render, Streamlit (protects `POST /recommend`) |
 | `ALERT_WEBHOOK_URL` (optional) | GitHub |
 | fine-grained PAT, Actions write | cron-job.org only (expires 2027-12-05) |
+
+</details>
 
 ## Run it locally
 
@@ -342,14 +349,17 @@ NOT EVALUATED / WORSE THAN BASELINE) and every job of the last 24 h that did not
 | Date | Workflow | Status | Problem | Fix |
 |---|---|---|---|---|
 | 2026-12-08 | ingest_forecasts | found | All four snapshots (07:15–09:45) had weather for every slot of 9 Dec but **0 of 96 load slots**: the grid operators publish the day-ahead load forecast at about 10:00, so it can never be stored before a 10:00 cutoff, while training treats it as known at 10:00 | Cutoff moved to 10:30, with a fifth snapshot at 10:15 and the forecast at 10:40 (#69). The 9 Dec forecast (price champion v3) was still stored on time |
-| 2026-12-08 | ingest_prices | missed | GitHub cron started `ingest_prices` only once in two days (01:26 at night, outside its window), so the 9 Dec auction prices were not stored and the evaluations of 6–8 Dec stayed pending | Prices ingested by hand; cron-job.org now also triggers `ingest_prices` at 13:15, 13:45, 14:30 and 15:30 (#69) |
+| 2026-12-08 | ingest_prices | missed | GitHub cron started `ingest_prices` only once in two days (01:26 at night, outside its window), so the 9 Dec auction prices were not stored and the evaluations of 6–8 Dec stayed pending | Prices ingested by hand; cron-job.org now also triggers `ingest_prices` every 30 minutes from 13:15 to 15:45 (#69) |
 | 2026-12-07 | ingest_forecasts / monitor (drift) | diagnosed | Drift share 0.71 explained: 5 provider columns are empty in training too (never used), and `load_fc_mw` was 0 % live vs 100 % in training, because the 07:15 snapshot runs before tomorrow's load forecast is published and the later runs skipped | Snapshot re-fetches until tomorrow has load + weather and records its coverage; drift leaves never-used columns out (#65); cron-job.org trigger added at 09:45 |
 
-### Before go-live (29 Nov – 6 Dec 2026)
+### Incidents fixed before launch (29 Nov – 6 Dec 2026)
+
+<details>
+<summary>Show the pre-launch incidents and their fixes</summary>
 
 | Date | Workflow | Status | Problem | Fix |
 |---|---|---|---|---|
-| 2026-12-02/03 | forecast_daily | missing | No forecast stored for delivery days 2 and 3 Dec (before the late-cron fixes; cause not investigated further) | Counted as pre-go-live; the live week starts 7 Dec |
+| 2026-12-02/03 | forecast_daily | missing | No forecast stored for delivery days 2 and 3 Dec (before the late-cron fixes; cause not investigated further) | Counted as pre-launch; the live week starts 7 Dec |
 | 2026-11-30 to 12-02 | API (Render) | failed deploy | Health-check timeout: `Could not parse SQLAlchemy URL`, a malformed `DATABASE_URL` pasted into Render | Value re-entered, manual deploy |
 | 2026-12-02 to 12-06 | API (Render) | degraded | Champions `null`, `/model` 404: DagsHub answered 401, because the pasted token had an invisible trailing newline | Champion lookup errors logged (#57); MLflow credentials cleaned of whitespace, quotes, `KEY=` (#58) |
 | 2026-12-04/05/06 | all scheduled | skipped | GitHub cron started 5–8 h late, so jobs fell outside their Berlin windows; `ingest_prices` and `retrain` skipped | Windows stay open until 23:59 for catch-up (#59); cron-job.org triggers `ingest_forecasts` and `forecast_daily` on time (#61) |
@@ -359,15 +369,17 @@ NOT EVALUATED / WORSE THAN BASELINE) and every job of the last 24 h that did not
 | 2026-12-06 | monitor (drift, 8.2) | found | First drift check: live features of the last 7 forecast days have the grid-operator forecasts (wind, solar, residual load, provider renewable share) **100 % empty** and weather ~85 % missing; drift share 0.71. Very likely the main reason the live MAE (7 Dec: 92) is far above the backtest MAE (28) | Diagnosed 7 Dec: the provider wind/solar columns are empty in training too (never used); the real gap was the missing load forecast and late weather snapshots, fixed by #65 |
 | 2026-12-06 | deploy | new | Manual deploys only | CD: green CI on `main` → migrate → Render deploy hook → smoke test waits for the new commit (#62) |
 
+</details>
+
 ## Decision log
 
 Every deviation from, or clarification of, the original design specification, with the
 alternatives considered and the reason. "Spec", "Section n" and "Step n" refer to that
-specification and its build plan. Highlights: free stack instead of Azure (#51),
-leakage rules (#33, #35, #36), conformal calibration (#40, #41), promotion gate (#54),
-late-cron handling (#59, #61), continuous deployment (#62), monitoring and drift (#63–#65),
-alerts and triggered retraining (#66), no automated commits (#67), single README and
-usage report (#68), cutoff 10:30 (#69), storage pruning (#70), always-awake demo (#71), dashboard wording (#72, #73), monitoring page (#74), dashboard branding (#75).
+specification and its build plan. Good places to start:
+
+- **Leakage and calibration:** #33, #35, #36, #40, #41
+- **Promotion, monitoring and retraining:** #54, #63–#66
+- **Free-tier operation:** #51, #59, #61, #62, #69–#71
 
 <details>
 <summary>Show all 75 decisions</summary>
