@@ -7,17 +7,15 @@
 /* the four KPI cards share one height */
 [class*="st-key-kpi-"], [class*="st-key-kpi-"] > div, [class*="st-key-kpi-"] [data-testid="stMetric"] { height: 100%; }
 
-/* ---------- hero banner (picture set in app.py from hero.svg) ---------- */
-.st-key-hero {
-  background-color: #eaf1fb;
-  background-size: cover;
-  background-position: right center;
-  border-radius: 16px;
-  padding: 1.9rem 2.2rem 1.6rem !important;
-  min-height: 180px;
-  justify-content: center;
-  box-shadow: 0 1px 2px rgba(16, 36, 77, 0.06);
+/* ---------- page header: the picture (hero.svg, set in app.py) is the background of the
+   top of the page and fades into it; the title block itself has no box ---------- */
+[data-testid="stMain"] {
+  background-repeat: no-repeat;
+  background-position: top right;
+  background-size: 100% 330px;
+  background-attachment: local;
 }
+.st-key-hero { padding: 0.6rem 0 1.4rem !important; min-height: 190px; justify-content: center; }
 .st-key-hero h1 { font-size: 2.35rem; font-weight: 800; letter-spacing: -0.02em; color: #0f1f3d; padding: 0; }
 .st-key-hero [data-testid="stMarkdownContainer"] p { color: #31415f; font-size: 1.02rem; max-width: 640px; }
 .st-key-hero [data-testid="stCaptionContainer"] p { color: #52617d; max-width: 640px; }

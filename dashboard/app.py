@@ -264,7 +264,9 @@ def inject_style() -> None:
     css = css_file.read_text(encoding="utf-8") if css_file.exists() else ""
     if hero_file.exists():
         picture = base64.b64encode(hero_file.read_bytes()).decode("ascii")
-        css += f'.st-key-hero{{background-image:url("data:image/svg+xml;base64,{picture}")}}'
+        css += (
+            f'[data-testid="stMain"]{{background-image:url("data:image/svg+xml;base64,{picture}")}}'
+        )
     st.html(f"<style>{css}</style>")
 
 
