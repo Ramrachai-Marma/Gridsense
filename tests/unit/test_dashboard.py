@@ -64,7 +64,10 @@ def captions(at: AppTest) -> str:
 
 def test_tomorrow_page() -> None:
     at = run_page("tomorrow_page")
-    assert at.title[0].value == "Day-ahead forecast"
+    assert at.title[0].value == "Day-ahead electricity forecast"
+    assert any("cheapest and greenest hours" in m.value for m in at.markdown)
+    assert at.expander[0].label == "How it works"
+    assert "8 times out of 10" in at.expander[0].markdown[0].value
     labels = [m.label for m in at.metric]
     assert labels == [
         "Average price",

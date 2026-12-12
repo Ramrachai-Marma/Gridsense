@@ -42,13 +42,20 @@ DEVELOPER = "Ramrachai Marma"
 TAGLINE = "Day-ahead electricity price and renewable-share forecasting for Germany"
 ASSETS = Path(__file__).resolve().parent
 WAKING = "Waking up the API, this can take up to a minute…"
-FORECAST_TITLE = "Day-ahead forecast"
+FORECAST_TITLE = "Day-ahead electricity forecast"
 FORECAST_INTRO = (
-    "Every morning GridSense forecasts tomorrow's electricity price and renewable share for "
-    "each 15-minute slot, before the day-ahead auction sets the real prices. The line is the "
-    "expected value (P50); the shaded band is the range the actual value should fall into "
-    "80 % of the time (P10–P90)."
+    "Forecasts tomorrow's electricity price and renewable share in Germany, so you can see the "
+    "cheapest and greenest hours to use power before the market sets the prices."
 )
+HOW_IT_WORKS = """\
+- **Every morning:** collects weather and grid forecasts, and a machine-learning model predicts
+  every 15 minutes of tomorrow, before the 12:00 day-ahead auction.
+- **Every afternoon:** the real auction prices arrive, and the forecast is scored against them.
+- **Every evening:** the system checks its own accuracy and data, and retrains itself if it
+  gets worse.
+- **How to read the charts:** the line is the most likely value (P50); the shaded band is where
+  the real value should fall 8 times out of 10 (P10–P90).
+"""
 PRODUCTION_LOG = "https://github.com/Ramrachai-Marma/Gridsense#production-log"
 FEATURE_LABELS = {
     "slot_of_day": "Time of day (15-min slot)", "hour_local": "Hour of day",
@@ -303,6 +310,8 @@ def tomorrow_page(client: Api | None = None) -> None:
     st.title(FORECAST_TITLE)
     subtitle = st.empty()
     st.markdown(FORECAST_INTRO)
+    with st.expander("How it works"):
+        st.markdown(HOW_IT_WORKS)
     default = datetime.now(TZ).date() + timedelta(days=1)
     day = st.date_input("Delivery day", value=default, format="YYYY-MM-DD",
                         help="The day the electricity is delivered. Its prices are set by "
