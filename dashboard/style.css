@@ -1,0 +1,79 @@
+/* GridSense dashboard look (decision #77). Colours of the theme itself are in
+   .streamlit/config.toml; this file adds the cards, banner and sidebar details. */
+
+/* ---------- page ---------- */
+.stMainBlockContainer { padding-top: 4.2rem !important; max-width: 1320px; }
+[data-testid="stHeader"] { background: transparent; }
+/* the four KPI cards share one height */
+[class*="st-key-kpi-"], [class*="st-key-kpi-"] > div, [class*="st-key-kpi-"] [data-testid="stMetric"] { height: 100%; }
+
+/* ---------- hero banner (picture set in app.py from hero.svg) ---------- */
+.st-key-hero {
+  background-color: #eaf1fb;
+  background-size: cover;
+  background-position: right center;
+  border-radius: 16px;
+  padding: 1.9rem 2.2rem 1.6rem !important;
+  min-height: 180px;
+  justify-content: center;
+  box-shadow: 0 1px 2px rgba(16, 36, 77, 0.06);
+}
+.st-key-hero h1 { font-size: 2.35rem; font-weight: 800; letter-spacing: -0.02em; color: #0f1f3d; padding: 0; }
+.st-key-hero [data-testid="stMarkdownContainer"] p { color: #31415f; font-size: 1.02rem; max-width: 640px; }
+.st-key-hero [data-testid="stCaptionContainer"] p { color: #52617d; max-width: 640px; }
+
+/* ---------- KPI cards ---------- */
+[data-testid="stMetric"] {
+  background: #ffffff;
+  border: 1px solid #e3e9f2 !important;
+  border-radius: 14px !important;
+  box-shadow: 0 1px 3px rgba(16, 36, 77, 0.06);
+  padding: 1rem 1.1rem !important;
+}
+.st-key-kpi-0 [data-testid="stMetric"] { background: linear-gradient(160deg, #eaf2ff 0%, #ffffff 70%); }
+.st-key-kpi-1 [data-testid="stMetric"] { background: linear-gradient(160deg, #f3edff 0%, #ffffff 70%); }
+.st-key-kpi-2 [data-testid="stMetric"] { background: linear-gradient(160deg, #e9f8ee 0%, #ffffff 70%); }
+.st-key-kpi-3 [data-testid="stMetric"] { background: linear-gradient(160deg, #f1f4f8 0%, #ffffff 70%); }
+[data-testid="stMetricLabel"] p { font-weight: 600; color: #31415f; }
+[data-testid="stMetricIcon"] {
+  border-radius: 8px; padding: 3px; color: #ffffff; font-size: 1.05rem;
+}
+.st-key-kpi-0 [data-testid="stMetricIcon"] { background: #1f6feb; }
+.st-key-kpi-1 [data-testid="stMetricIcon"] { background: #8250df; }
+.st-key-kpi-2 [data-testid="stMetricIcon"] { background: #2da44e; }
+.st-key-kpi-3 [data-testid="stMetricIcon"] { background: #57606a; }
+[data-testid="stMetricValue"] { font-weight: 700; color: #0f1f3d; font-size: 1.65rem; }
+[data-testid="stMetricLabel"] p { font-size: 0.9rem; }
+
+/* ---------- chart cards ---------- */
+[class*="st-key-card-"] {
+  background: #ffffff;
+  border: 1px solid #e3e9f2 !important;
+  border-radius: 14px !important;
+  box-shadow: 0 1px 3px rgba(16, 36, 77, 0.06);
+  padding: 0.9rem 1.1rem 0.4rem !important;
+}
+[class*="st-key-card-"] [data-testid="stMarkdownContainer"] p { font-size: 1.02rem; color: #0f1f3d; }
+
+/* ---------- date picker and expander ---------- */
+.st-key-day-picker [data-baseweb="input"], .st-key-day-picker [data-baseweb="input"] input {
+  background: #ffffff !important; font-weight: 600;
+}
+.st-key-day-picker [data-baseweb="input"] { border-radius: 10px; box-shadow: 0 1px 3px rgba(16, 36, 77, 0.08); }
+[data-testid="stExpander"] details { background: #ffffff; border-radius: 12px; border-color: #e3e9f2; }
+
+/* ---------- sidebar ---------- */
+[data-testid="stSidebar"] {
+  background-color: #0b1d45;
+  background-image:
+    url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='190' viewBox='0 0 300 190'%3E%3Cg fill='none' stroke='%237aa2ff' stroke-opacity='0.35' stroke-width='1.4'%3E%3Cpath d='M60,190 L78,40 L90,40 L108,190 M64,160 L100,120 M104,160 L68,120 M68,120 L96,80 M100,120 L72,80 M72,80 H96 M68,120 H100 M50,70 H118 L90,78 M50,70 L78,78 M84,40 L84,22'/%3E%3Cpath d='M190,190 L204,80 L212,80 L226,190 M193,165 L219,135 M223,165 L197,135 M197,135 L216,105 M219,135 L200,105 M200,105 H216 M180,100 H236'/%3E%3Cpath d='M0,62 C30,74 45,74 50,70 M118,70 C150,92 170,98 180,100 M236,100 C260,108 280,110 300,108'/%3E%3C/g%3E%3C/svg%3E"),
+    linear-gradient(180deg, #0f2a63 0%, #0a1a3f 100%);
+  background-repeat: no-repeat, no-repeat;
+  background-position: bottom center, top left;
+  background-size: 100% auto, cover;
+}
+[data-testid="stSidebarNavLink"] { border-radius: 10px; margin: 2px 0; padding: 0.45rem 0.7rem; }
+[data-testid="stSidebarNavLink"]:hover { background: rgba(122, 162, 255, 0.14); }
+[data-testid="stSidebarNavLink"][aria-current="page"] { background: #1f6feb; }
+[data-testid="stSidebarNavLink"][aria-current="page"] span { color: #ffffff !important; font-weight: 600; }
+[data-testid="stSidebar"] hr { border-color: rgba(122, 162, 255, 0.25); }

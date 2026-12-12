@@ -297,6 +297,10 @@ def test_brand_assets_exist() -> None:
     """Logo, icon and theme ship with the app (Streamlit Cloud and the Docker image)."""
     root = Path(dashboard.__file__).resolve().parent
     assert (root / "logo.svg").exists() and (root / "icon.svg").exists()
+    assert (root / "style.css").exists() and (root / "hero.svg").exists()
+    assert "<" not in (root / "style.css").read_text(encoding="utf-8")  # the sanitizer drops it
+    docker = (root.parent / "docker" / "dashboard.Dockerfile").read_text(encoding="utf-8")
+    assert "dashboard/style.css dashboard/hero.svg" in docker
     config = (root.parent / ".streamlit" / "config.toml").read_text(encoding="utf-8")
     assert 'primaryColor = "#1f6feb"' in config and 'toolbarMode = "viewer"' in config
 
@@ -306,7 +310,7 @@ def test_dashboard_uses_material_icons_not_emoji() -> None:
     source = Path(dashboard.__file__).read_text(encoding="utf-8")
     emoji = [ch for ch in source if 0x1F300 <= ord(ch) <= 0x1FAFF or 0x2600 <= ord(ch) <= 0x27BF]
     assert emoji == []
-    assert source.count('icon=":material/') == 6 and 'page_icon=":material/bolt:"' in source
+    assert source.count('icon=":material/') == 10 and 'page_icon=":material/bolt:"' in source
 
 
 def test_pipeline_status_colours() -> None:

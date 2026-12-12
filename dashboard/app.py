@@ -12,6 +12,7 @@ minute) the dashboard shows a notice and retries instead of failing (Step 7.5).
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import os
 import time
@@ -78,8 +79,9 @@ FEATURE_LABELS = {
 }  # fmt: skip
 CHART_CONFIG = {"scrollZoom": False, "displaylogo": False, "displayModeBar": False}
 BLUE, BLUE_BAND, GREEN, GREEN_BAND, HIGHLIGHT = (
-    "#1f6feb", "rgba(31,111,235,0.18)", "#1a7f37", "rgba(26,127,55,0.18)", "rgba(255,193,7,0.25)"
+    "#1f6feb", "rgba(31,111,235,0.16)", "#2da44e", "rgba(45,164,78,0.16)", "rgba(250,204,21,0.28)"
 )  # fmt: skip
+GRID_LINE, INK = "#edf1f7", "#0f1f3d"
 
 
 class ApiError(Exception):
@@ -247,15 +249,31 @@ def band_figure(
     ))  # fmt: skip
     if window is not None:
         fig.add_vrect(x0=window[0], x1=window[1], fillcolor=HIGHLIGHT, line_width=0,
-                      annotation_text=f"cheapest {WINDOW_HOURS} h",
-                      annotation_position="top left")  # fmt: skip
-    fig.update_layout(
-        title=title, height=360, margin={"l": 10, "r": 10, "t": 50, "b": 10},
-        yaxis_title=unit, hovermode="x unified",
-        legend={"orientation": "h", "y": 1.02, "x": 1, "xanchor": "right", "yanchor": "bottom"},
-    )  # fmt: skip
+                      annotation_text=f"<b>Cheapest window</b><br>{fmt_time(window[0])} – "
+                      f"{fmt_time(window[1])}", annotation_position="top left",
+                      annotation_align="left", annotation_font={"size": 11, "color": "#6b4e00"},
+                      annotation_bgcolor="rgba(255,240,179,0.9)")  # fmt: skip
+    fig.update_layout(title=title, height=340, yaxis_title=unit, hovermode="x unified")
     fig.update_xaxes(tickformat="%H:%M", dtick=3 * 3600 * 1000)
     return fig
+
+
+def inject_style() -> None:
+    """Cards, banner and sidebar styling (style.css); the banner picture is inlined."""
+    css_file, hero_file = ASSETS / "style.css", ASSETS / "hero.svg"
+    css = css_file.read_text(encoding="utf-8") if css_file.exists() else ""
+    if hero_file.exists():
+        picture = base64.b64encode(hero_file.read_bytes()).decode("ascii")
+        css += f'.st-key-hero{{background-image:url("data:image/svg+xml;base64,{picture}")}}'
+    st.html(f"<style>{css}</style>")
+
+
+def hero(title: str, intro: str) -> Any:
+    """Banner with the page title and one plain sentence; returns a slot for a sub-line."""
+    with st.container(key="hero"):
+        st.title(title)
+        st.markdown(intro)
+        return st.empty()
 
 
 def footer() -> None:
@@ -266,11 +284,12 @@ def footer() -> None:
 
 
 def sidebar_brand() -> None:
-    """Logo above the navigation; tagline and developer credit below it."""
+    """Logo above the navigation; an About note and the developer credit below it."""
     logo, icon = ASSETS / "logo.svg", ASSETS / "icon.svg"
     if logo.exists():
         st.logo(str(logo), size="large", icon_image=str(icon) if icon.exists() else None)
     with st.sidebar:
+        st.markdown(":material/info: **About**")
         st.caption(TAGLINE)
         st.divider()
         st.caption(f"Developed by **{DEVELOPER}**")
@@ -293,29 +312,43 @@ def short_version(model_version: str) -> str:
 
 
 def neutral_metric(col: Any, label: str, value: str, note: str | None = None,
-                   help: str | None = None) -> None:  # fmt: skip
-    """KPI card with a grey sub-line (no up/down arrow: these are not changes)."""
-    col.metric(label, value, note, delta_color="off", delta_arrow="off", help=help, border=True)
+                   help: str | None = None, icon: str | None = None, color: str = "off",
+                   chart: list[float] | None = None) -> None:  # fmt: skip
+    """KPI card: sub-line without an up/down arrow (these are not changes), optional icon and
+    sparkline in one of the theme's named colours."""
+    col.metric(label, value, note, delta_color=color, delta_arrow="off", help=help, border=True,
+               icon=icon, chart_data=chart, chart_type="area")  # fmt: skip
 
 
-def show_chart(fig: go.Figure) -> None:
-    """Plotly chart without scroll/drag zoom (a page scroll must not zoom the chart)."""
-    fig.update_layout(dragmode=False)
-    st.plotly_chart(fig, width="stretch", config=CHART_CONFIG)
+def show_chart(fig: go.Figure, key: str, icon: str = "show_chart") -> None:
+    """Plotly chart in a white card with its title as a heading; no scroll/drag zoom (a page
+    scroll must not zoom the chart)."""
+    title = fig.layout.title.text
+    fig.update_layout(
+        title=None, dragmode=False, margin={"l": 10, "r": 10, "t": 30, "b": 10},
+        plot_bgcolor="#ffffff", paper_bgcolor="#ffffff", font={"color": "#3d4b66"},
+        legend={"orientation": "h", "y": 1.02, "x": 1, "xanchor": "right", "yanchor": "bottom"},
+    )  # fmt: skip
+    fig.update_xaxes(gridcolor=GRID_LINE, linecolor=GRID_LINE)
+    fig.update_yaxes(gridcolor=GRID_LINE, zerolinecolor=GRID_LINE)
+    with st.container(key=f"card-{key}"):
+        if title:
+            st.markdown(f":material/{icon}: **{title}**")
+        st.plotly_chart(fig, width="stretch", config=CHART_CONFIG)
 
 
 def tomorrow_page(client: Api | None = None) -> None:
     """Page 1: day-ahead price and renewable share, cheapest 4-hour window, model version."""
     client = client or api()
-    st.title(FORECAST_TITLE)
-    subtitle = st.empty()
-    st.markdown(FORECAST_INTRO)
-    with st.expander("How it works"):
-        st.markdown(HOW_IT_WORKS)
+    subtitle = hero(FORECAST_TITLE, FORECAST_INTRO)
     default = datetime.now(TZ).date() + timedelta(days=1)
-    day = st.date_input("Delivery day", value=default, format="YYYY-MM-DD",
-                        help="The day the electricity is delivered. Its prices are set by "
-                        "the day-ahead auction at 12:00 on the day before.")  # fmt: skip
+    pick, about = st.columns([1, 3], vertical_alignment="bottom")
+    with pick.container(key="day-picker"):
+        day = st.date_input("Delivery day", value=default, format="YYYY-MM-DD",
+                            help="The day the electricity is delivered. Its prices are set by "
+                            "the day-ahead auction at 12:00 on the day before.")  # fmt: skip
+    with about.expander("How it works"):
+        st.markdown(HOW_IT_WORKS)
     try:
         price = client.forecast(day, "price")
     except ApiError as err:
@@ -332,29 +365,32 @@ def tomorrow_page(client: Api | None = None) -> None:
         st.warning(f"Cheapest window not available: {err.detail}")
 
     p50 = prices["p50"]
-    cols = st.columns(4)
-    neutral_metric(cols[0], "Average price", f"{p50.mean():.1f} €/MWh", "expected (P50)")
+    curve = [round(v, 1) for v in p50.tolist()]
+    cols = [c.container(key=f"kpi-{i}") for i, c in enumerate(st.columns(4))]
+    neutral_metric(cols[0], "Average price", f"{p50.mean():.1f} €/MWh", "expected (P50)",
+                   icon=":material/bolt:", color="blue", chart=curve)  # fmt: skip
     neutral_metric(cols[1], "Lowest 15-min slot", f"{p50.min():.1f} €/MWh",
-                   f"at {fmt_time(p50.idxmin())}")  # fmt: skip
+                   f"at {fmt_time(p50.idxmin())}", icon=":material/south_east:",
+                   color="violet", chart=curve)  # fmt: skip
     neutral_metric(cols[2], "Highest 15-min slot", f"{p50.max():.1f} €/MWh",
-                   f"at {fmt_time(p50.idxmax())}")  # fmt: skip
+                   f"at {fmt_time(p50.idxmax())}", icon=":material/north_east:",
+                   color="green", chart=curve)  # fmt: skip
     if cheapest is not None and window is not None:
         avg = cheapest["expected_cost_eur"] * 1000 / WINDOW_HOURS  # 1 kW -> EUR/MWh
         below = 1 - avg / p50.mean() if p50.mean() > 0 else None
-        note = f"avg {avg:.1f} €/MWh" + (f" · {below:.0%} below the day" if below else "")
+        note = f"avg {avg:.1f} €/MWh" + (f" (−{below:.0%})" if below else "")
         neutral_metric(cols[3], f"Cheapest {WINDOW_HOURS}-hour window",
                        f"{fmt_time(window[0])}–{fmt_time(window[1])}", note,
-                       help="Best time to run a flexible load such as charging an electric "
-                       "car. Plan your own load on the next page.")  # fmt: skip
+                       icon=":material/schedule:", color="gray")  # fmt: skip
 
     show_chart(band_figure(prices, f"Electricity price · {day:%a %d %b %Y}", price["unit"],
-                           BLUE, BLUE_BAND, window))  # fmt: skip
+                           BLUE, BLUE_BAND, window), "price")  # fmt: skip
     try:
         share = client.forecast(day, "ren_share")
         fig = band_figure(slots_frame(share), "Renewable share of electricity demand", "%",
                           GREEN, GREEN_BAND, window)  # fmt: skip
         fig.update_yaxes(range=[0, 105])
-        show_chart(fig)
+        show_chart(fig, "share", icon="eco")
         share_version = short_version(share["model_version"])
     except ApiError as err:
         show_error(err)
@@ -394,9 +430,8 @@ def window_prices(client: Api, start: datetime, end: datetime) -> pd.DataFrame:
 def plan_page(client: Api | None = None) -> None:
     """Page 2: form for a load request; shows the recommendation, saving and cost range."""
     client = client or api()
-    st.title("Plan a load")
-    st.write("When should a flexible load run? GridSense searches every start time in your "
-             "window and weighs cost against the share of renewable power.")  # fmt: skip
+    hero("Plan a load", "When should a flexible load run? GridSense searches every start time "
+         "in your window and weighs cost against the share of renewable power.")  # fmt: skip
     start0, end0 = default_plan()
     with st.form("plan"):
         c1, c2 = st.columns(2)
@@ -452,8 +487,9 @@ def plan_page(client: Api | None = None) -> None:
                           window)  # fmt: skip
         fig.update_xaxes(tickformat="%a %H:%M")
         fig.layout.shapes[0].update(fillcolor="rgba(26,127,55,0.25)")
-        fig.layout.annotations[0].update(text="recommended")
-        show_chart(fig)
+        fig.layout.annotations[0].update(text="<b>Recommended</b>", font={"color": "#116329"},
+                                         bgcolor="rgba(218,251,225,0.9)")  # fmt: skip
+        show_chart(fig, "plan", icon="schedule")
     footer()
 
 
@@ -481,10 +517,9 @@ def monitor_status(monitor: dict[str, Any], unit: str) -> None:
 def performance_page(client: Api | None = None) -> None:
     """Page 3: daily MAE vs. baseline, coverage over time, cumulative simulated saving."""
     client = client or api()
-    st.title("Model performance")
-    st.markdown("How accurate the forecasts are. Every evening each delivered day is scored "
-                "against the real auction prices and measured renewable share, and compared with "
-                "a simple baseline: the same 15-minute slot one week earlier.")  # fmt: skip
+    hero("Model performance", "How accurate the forecasts are. Every evening each delivered day "
+         "is scored against the real auction prices and measured renewable share, and compared "
+         "with a simple baseline: the same 15-minute slot one week earlier.")  # fmt: skip
     c1, c2, c3 = st.columns([2, 2, 3])
     target = c1.selectbox("Target", ["price", "ren_share"],
                           format_func=lambda t: {"price": "Price",
@@ -548,7 +583,7 @@ def performance_page(client: Api | None = None) -> None:
                                       f"(backtest × {monitor['alert_ratio']:g})")  # fmt: skip
     mae.update_layout(title="Daily MAE", yaxis_title=unit, height=320, hovermode="x unified",
                       margin={"l": 10, "r": 10, "t": 50, "b": 10})  # fmt: skip
-    show_chart(mae)
+    show_chart(mae, "mae", icon="monitoring")
 
     cov = go.Figure()
     rolling = df["coverage_p10_p90"].rolling(7, min_periods=1).mean()
@@ -560,7 +595,7 @@ def performance_page(client: Api | None = None) -> None:
     cov.update_layout(title="Share of actuals inside P10–P90", yaxis_tickformat=".0%",
                       height=320, hovermode="x unified",
                       margin={"l": 10, "r": 10, "t": 50, "b": 10})  # fmt: skip
-    show_chart(cov)
+    show_chart(cov, "coverage", icon="target")
 
     if "saving_eur" in df and df["saving_eur"].notna().any():
         saving = df["saving_eur"].fillna(0).cumsum()
@@ -571,7 +606,7 @@ def performance_page(client: Api | None = None) -> None:
                           "(18:00–07:00) at the recommended time vs. starting at 18:00",
                           yaxis_title="EUR", height=320,
                           margin={"l": 10, "r": 10, "t": 50, "b": 10})  # fmt: skip
-        show_chart(fig)
+        show_chart(fig, "saving", icon="savings")
         st.caption(f"€{saving.iloc[-1]:.2f} over {len(df)} days "
                    f"(€{df['saving_eur'].mean():.2f} per charge)")  # fmt: skip
     source_label = {"live": "live daily evaluations", "backtest": "walk-forward backtest"}
@@ -619,9 +654,8 @@ def status_style(status: str) -> str:
 def model_page(client: Api | None = None) -> None:
     """Page 4: champion info, SHAP drivers, drift report, pipeline status, data attribution."""
     client = client or api()
-    st.title("Model & data")
-    st.markdown("The models currently in production, what drives their forecasts, and the "
-                "health of the daily data pipelines.")  # fmt: skip
+    hero("Model & data", "The models currently in production, what drives their forecasts, and "
+         "the health of the daily data pipelines.")  # fmt: skip
     drift_status: dict[str, Any] | None = None
     for target, label in (("price", "Price model"), ("ren_share", "Renewable-share model")):
         st.subheader(label)
@@ -655,7 +689,7 @@ def model_page(client: Api | None = None) -> None:
             fig.update_layout(title="What drives the forecast (top 10 inputs, mean |SHAP|)",
                               height=360, xaxis_title="average impact on the forecast",
                               margin={"l": 10, "r": 10, "t": 50, "b": 10})  # fmt: skip
-            show_chart(fig)
+            show_chart(fig, f"shap-{target}", icon="insights")
         with st.expander(f"Details: {len(info['features'])} features, lineage"):
             st.write(
                 f"Training data {info['train_window'][0]} to {info['train_window'][1]}; "
@@ -709,6 +743,7 @@ def main() -> None:
         st.Page(model_page, title="Model & data", icon=":material/database:"),
     ]
     navigation = st.navigation(pages)
+    inject_style()
     sidebar_brand()
     navigation.run()
 

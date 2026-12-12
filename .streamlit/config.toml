@@ -1,16 +1,26 @@
-# Dashboard look (decision #75): one brand colour, neutral surfaces, no developer menu for
-# visitors. Read by Streamlit from the working directory (repo root locally and on Streamlit
-# Community Cloud, /app in the dashboard image).
+# Dashboard look (decisions #75, #77): one brand colour, light blue-grey page with white cards,
+# dark navy sidebar, no developer menu for visitors. Read by Streamlit from the working
+# directory (repo root locally and on Streamlit Community Cloud, /app in the dashboard image).
+# Card, banner and sidebar details are in dashboard/style.css.
 [theme]
 base = "light"
 primaryColor = "#1f6feb"
-backgroundColor = "#ffffff"
-secondaryBackgroundColor = "#f6f8fa"
+backgroundColor = "#f4f7fc"
+secondaryBackgroundColor = "#eef3fa"
 textColor = "#1f2328"
 font = "sans serif"
 borderColor = "#d1d9e0"
 showWidgetBorder = true
 baseRadius = "medium"
+showSidebarBorder = false
+
+[theme.sidebar]
+backgroundColor = "#0b1d45"
+secondaryBackgroundColor = "#13295c"
+textColor = "#dbe5f5"
+primaryColor = "#7aa2ff"
+borderColor = "#24407a"
+linkColor = "#9ec0ff"
 
 [client]
 toolbarMode = "viewer"
