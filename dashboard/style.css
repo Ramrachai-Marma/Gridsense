@@ -75,3 +75,14 @@
 [data-testid="stSidebarNavLink"][aria-current="page"] { background: #1f6feb; }
 [data-testid="stSidebarNavLink"][aria-current="page"] span { color: #ffffff !important; font-weight: 600; }
 [data-testid="stSidebar"] hr { border-color: rgba(122, 162, 255, 0.25); }
+
+/* ---------- phones (decision #79): the picture becomes a short strip above the title
+   instead of sitting behind it; smaller title and text, the desktop look is unchanged ---------- */
+@media (max-width: 640px) {
+  .stMainBlockContainer { padding-top: 9rem !important; }
+  [data-testid="stMain"] { background-size: 100% 150px; }
+  .st-key-hero { padding: 0 0 0.8rem !important; min-height: 0; }
+  .st-key-hero h1 { font-size: 1.8rem; line-height: 1.15; }
+  .st-key-hero [data-testid="stMarkdownContainer"] p { font-size: 0.95rem; }
+  .st-key-hero [data-testid="stCaptionContainer"] p { font-size: 0.8rem; }
+}
