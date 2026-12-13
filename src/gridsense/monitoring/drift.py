@@ -149,6 +149,17 @@ def champion_train_window(target: str = "price") -> tuple[date, date] | None:
     return date.fromisoformat(first), date.fromisoformat(last)
 
 
+def reference_window(train: tuple[date, date], days: int | None = None) -> tuple[date, date]:
+    """The last ``days`` days of the training window (``monitoring.drift_reference_days``).
+
+    Reading the whole multi-year window from Neon on every run used most of the free monthly
+    network transfer, and mixed all seasons into the reference (#80).
+    """
+    days = days if days is not None else settings.monitoring.drift_reference_days
+    first, last = train
+    return max(first, last - timedelta(days=days - 1)), last
+
+
 def forecast_days(engine: Engine, until: date, days: int = CURRENT_DAYS) -> list[date]:
     """The last ``days`` local delivery days (<= ``until``) that have a stored forecast."""
     with engine.connect() as conn:
@@ -414,9 +425,10 @@ def _write_index(site: Path, folder: Path, now: datetime | None = None) -> None:
 
 def run_drift(engine: Engine, today: date, site: Path) -> dict[str, Any]:
     """Full drift check for ``today``: build data, compute, write the site; returns the summary."""
-    window = champion_train_window("price")
-    if window is None:
+    train_window = champion_train_window("price")
+    if train_window is None:
         raise RuntimeError("champion training window unknown (MLflow params missing)")
+    window = reference_window(train_window)
     days = forecast_days(engine, today + timedelta(days=1))
     if not days:
         raise RuntimeError("no stored forecasts: nothing to compare")

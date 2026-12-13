@@ -14,6 +14,7 @@ from gridsense.monitoring.drift import (
     DriftResult,
     compute_drift,
     feature_columns,
+    reference_window,
     report_urls,
     write_site,
 )
@@ -142,3 +143,12 @@ def test_index_without_performance_summary(tmp_path: Path) -> None:
     index = (tmp_path / "index.html").read_text(encoding="utf-8")
     assert "Day-ahead price · 7-day MAE" not in index and "pill ok'>ok" in index
     assert "banner is-ok" in index and "All systems normal" in index
+
+
+def test_reference_is_the_last_training_days_only() -> None:
+    """Drift compares with the last 56 training days, not years of history (#80)."""
+    train = (date(2024, 3, 1), date(2026, 11, 30))
+    assert reference_window(train) == (date(2026, 10, 6), date(2026, 11, 30))
+    assert reference_window(train, 7) == (date(2026, 11, 24), date(2026, 11, 30))
+    short = (date(2026, 11, 20), date(2026, 11, 30))
+    assert reference_window(short) == short  # never before the training start

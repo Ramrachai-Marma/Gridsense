@@ -379,10 +379,10 @@ specification and its build plan. Good places to start:
 
 - **Leakage and calibration:** #33, #35, #36, #40, #41
 - **Promotion, monitoring and retraining:** #54, #63–#66
-- **Free-tier operation:** #51, #59, #61, #62, #69–#71, #78
+- **Free-tier operation:** #51, #59, #61, #62, #69–#71, #78, #80
 
 <details>
-<summary>Show all 79 decisions</summary>
+<summary>Show all 80 decisions</summary>
 
 | # | Date | Decision | Alternatives considered | Reason |
 |---|------|----------|-------------------------|--------|
@@ -465,6 +465,7 @@ specification and its build plan. Good places to start:
 | 77 | 2026-12-12 | Dashboard redesign: a dark navy sidebar (logo, navigation, About, developer credit), each page's title over a drawn wind-turbine and pylon picture (`dashboard/hero.svg`) that spans the top of the page and fades into it instead of sitting in a box, KPI cards with coloured icons and the day's forecast curve as a sparkline, charts in white cards with the title as a heading, and the cheapest window labelled in yellow. Styling lives in `dashboard/style.css` and `.streamlit/config.toml` (`[theme.sidebar]`); the cards stay real `st.metric` widgets. A search box, notifications, user menu, intraday page and week/month views from the design mock-up were left out | Copy the mock-up completely | The app has no search, users, notifications, intraday forecasts or week/month views, so those controls would do nothing |
 | 78 | 2026-12-13 | cron-job.org fixes: the `monitor` trigger had no request headers (401) and the `ingest_prices` trigger had a wrong URL and no headers (404, never ran since #69, so prices came only from the late GitHub cron); both now send the same `Authorization`, `Accept` and `Content-Type` headers as the working triggers. The API ping moved from `/openapi.json` to `/docs`, because cron-job.org aborts responses above its size limit and counted every `/openapi.json` ping as failed, so the API slept | Keep `/openapi.json`; ping `/api/v1/health` | `/docs` is ~1 KB, served from memory and needs no database, so Neon can still suspend (#71) |
 | 79 | 2026-12-13 | Phone layout (screens up to 640 px): the header picture becomes a short strip above the title instead of sitting behind it, with a smaller title (1.8rem) and text; one `@media` block in `dashboard/style.css`, desktop unchanged | Keep the full picture behind the text; hide the picture on phones | On a narrow screen the picture is cropped and enlarged, so the pylon sat behind the title and intro and made them hard to read; a strip keeps the look and leaves the text on the plain background |
+| 80 | 2026-12-13 | Neon network transfer: the drift reference is the last 56 days of the champion's training window (`monitoring.drift_reference_days`) instead of the whole window, and `retrain` reads one feature table for both targets instead of one per target. Measured: one full read of the history is ~250 MB; on 13 Dec the project had used 4.2 of the free 5 GB a month, mostly from the daily drift check (~0.3 GB a run) and the weekly retrain (~0.6 GB). `monitor` and `retrain` were disabled until the fix; `retrain` stays off until the allowance resets | Upgrade to Neon Launch (paid); delete old history; keep the full-window reference | Keeps the project inside the free tier (drift ~20 MB a run). A recent reference also stops seasons from showing up as drift. Next step: keep old history in a DagsHub archive so Neon serves only recent days |
 
 </details>
 

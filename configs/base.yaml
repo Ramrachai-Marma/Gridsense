@@ -112,6 +112,7 @@ monitoring:
   neon_storage_limit_mb: 1024  # Neon free plan: 1 GB per project (Step 8.4)
   storage_warn_share: 0.7     # monthly usage report warns above 70 % of the limit
   retrain_cooldown_days: 7  # no triggered retrain within 7 days of the last one (#66)
+  drift_reference_days: 56  # drift reference = last 56 training days, keeps Neon transfer low (#80)
   reports_base_url: https://ramrachai-marma.github.io/Gridsense  # drift reports (GitHub Pages)
 decision:
   reference_load: {energy_kwh: 44, power_kw: 11, window_start: "18:00", window_end: "07:00"}

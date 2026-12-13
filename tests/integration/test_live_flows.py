@@ -500,12 +500,21 @@ def test_monitor_failed_drift_keeps_performance_and_fails(
     assert "nothing to compare" in details["drift_error"]
 
 
+def no_data(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Retrain without reading history: empty target data and feature tables."""
+    monkeypatch.setattr("flows.retrain.prepare_target",
+                        lambda eng, name: (pd.DataFrame(), date(2024, 1, 1), TODAY))  # fmt: skip
+    monkeypatch.setattr("flows.retrain.shared_features",
+                        lambda eng, ranges: {name: pd.DataFrame() for name in ranges})  # fmt: skip
+
+
 def test_retrain_guard_and_weekly_idempotency(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     trained: list[str] = []
+    no_data(monkeypatch)
     monkeypatch.setattr("flows.retrain.train_target",
-                        lambda eng, name: trained.append(name) or {"version": "2"})  # fmt: skip
+                        lambda name, *_: trained.append(name) or {"version": "2"})  # fmt: skip
     monkeypatch.setattr("flows.retrain.dvc_push", lambda: "pushed")
     sunday = date(2026, 12, 6)
     assert retrain.fn(at(3, day=TODAY), engine)["status"] == "skipped"  # Tuesday
@@ -520,8 +529,9 @@ def test_triggered_retrain_reports_the_promotion_decision(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Started by the monitor (manual dispatch + force): gate result goes into the alert."""
+    no_data(monkeypatch)
     monkeypatch.setattr("flows.retrain.train_target",
-                        lambda eng, name: {"version": "8", "alias": "challenger"})  # fmt: skip
+                        lambda name, *_: {"version": "8", "alias": "challenger"})  # fmt: skip
     monkeypatch.setattr("flows.retrain.gate", lambda name, version, ok: {
         "decision": "rejected", "reason": "MAE not better", "champion": "7",
         "challenger": version})  # fmt: skip
