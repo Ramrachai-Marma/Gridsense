@@ -225,7 +225,7 @@ morning jobs, the price ingestion and the monitor on time. Berlin is UTC+1 in wi
 | `alerts` | any workflow above fails | – | – | – |
 | `rollback` | manual only | – | – | – |
 | `keep_awake` | `17 */2 * * *` | every 2 hours | – | the dashboard rendered in a headless browser |
-| API ping | cron-job.org, GET `/openapi.json` | every 10 min | – | – |
+| API ping | cron-job.org, GET `/docs` | every 10 min | – | – |
 
 ### Runbook
 
@@ -379,10 +379,10 @@ specification and its build plan. Good places to start:
 
 - **Leakage and calibration:** #33, #35, #36, #40, #41
 - **Promotion, monitoring and retraining:** #54, #63–#66
-- **Free-tier operation:** #51, #59, #61, #62, #69–#71
+- **Free-tier operation:** #51, #59, #61, #62, #69–#71, #78
 
 <details>
-<summary>Show all 77 decisions</summary>
+<summary>Show all 78 decisions</summary>
 
 | # | Date | Decision | Alternatives considered | Reason |
 |---|------|----------|-------------------------|--------|
@@ -463,6 +463,7 @@ specification and its build plan. Good places to start:
 | 75 | 2026-12-08 | Dashboard branding: a GridSense logo (`dashboard/logo.svg`, `icon.svg`) above the navigation, a one-line tagline and "Developed by Ramrachai Marma" in the sidebar and footer, and a theme in `.streamlit/config.toml` (one brand blue for every control instead of Streamlit's default red, neutral surfaces, `toolbarMode = "viewer"` so visitors see no developer menu). The dashboard image copies the logo and theme. Streamlit Community Cloud's own Fork/GitHub buttons stay: they are drawn by the platform around every app from a public repository, outside the app's iframe | Make the repository private to hide them | A private repository would lose free GitHub Pages (monitoring site) and unlimited Actions minutes, and reviewers could no longer read the code |
 | 76 | 2026-12-12 | Start page for first-time visitors: the title says what is forecast ("Day-ahead electricity forecast"), one plain sentence says what it is for, and a closed "How it works" box explains the daily cycle and how to read P50 and P10–P90. `keep_awake` looks for the new title | Keep the short title and the technical paragraph | A visitor who knows nothing about the project should understand it within seconds; the technical detail stays one click away |
 | 77 | 2026-12-12 | Dashboard redesign: a dark navy sidebar (logo, navigation, About, developer credit), each page's title over a drawn wind-turbine and pylon picture (`dashboard/hero.svg`) that spans the top of the page and fades into it instead of sitting in a box, KPI cards with coloured icons and the day's forecast curve as a sparkline, charts in white cards with the title as a heading, and the cheapest window labelled in yellow. Styling lives in `dashboard/style.css` and `.streamlit/config.toml` (`[theme.sidebar]`); the cards stay real `st.metric` widgets. A search box, notifications, user menu, intraday page and week/month views from the design mock-up were left out | Copy the mock-up completely | The app has no search, users, notifications, intraday forecasts or week/month views, so those controls would do nothing |
+| 78 | 2026-12-13 | cron-job.org fixes: the `monitor` trigger had no request headers (401) and the `ingest_prices` trigger had a wrong URL and no headers (404, never ran since #69, so prices came only from the late GitHub cron); both now send the same `Authorization`, `Accept` and `Content-Type` headers as the working triggers. The API ping moved from `/openapi.json` to `/docs`, because cron-job.org aborts responses above its size limit and counted every `/openapi.json` ping as failed, so the API slept | Keep `/openapi.json`; ping `/api/v1/health` | `/docs` is ~1 KB, served from memory and needs no database, so Neon can still suspend (#71) |
 
 </details>
 

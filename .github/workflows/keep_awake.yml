@@ -1,7 +1,7 @@
 # Keep the free Streamlit dashboard awake (decision #71): a headless browser opens it every
 # 2 hours, so a visitor never sees the "app has gone to sleep" page. Streamlit counts only real
 # browser sessions as visits; a plain HTTP ping would not keep it awake. The API on Render is
-# kept awake separately by a cron-job.org ping of /openapi.json every 10 minutes.
+# kept awake separately by a cron-job.org ping of /docs every 10 minutes (#78).
 name: keep_awake
 
 on:
